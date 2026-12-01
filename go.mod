@@ -5,7 +5,7 @@ go 1.27.1
 require (
 	github.com/FlyTOmeLight/artifact-go v0.5.2
 	github.com/FlyTOmeLight/forge-tenant-api v0.13.0
-	github.com/FlyTOmeLight/server-go v0.18.0
+	github.com/FlyTOmeLight/server-go v0.18.1
 	github.com/aws/aws-sdk-go-v2 v1.48.1
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.4
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.114.3

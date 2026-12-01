@@ -10,8 +10,8 @@ github.com/FlyTOmeLight/artifact-go v0.5.2 h1:lJaBoyLL3JBfJPSXAhG/bLLHUPHExuh5QU
 github.com/FlyTOmeLight/artifact-go v0.5.2/go.mod h1:zlWIWgkGZvvUmjcc9aggF3Ab4nXmxvkqSC5QCmviDI4=
 github.com/FlyTOmeLight/forge-tenant-api v0.13.0 h1:UUaJfZwAzUWPSZ5ug/re3pWMWHsjz1hN9fc6uhewApg=
 github.com/FlyTOmeLight/forge-tenant-api v0.13.0/go.mod h1:ZyKWIbQ3srlv9Zbp+2TElbdamigIIhNgL00OZgUtBWU=
-github.com/FlyTOmeLight/server-go v0.18.0 h1:HHsJLAPaGgHwZ8Ac+LJY3Ksgofiij2aSzrPJ6yx8x3k=
-github.com/FlyTOmeLight/server-go v0.18.0/go.mod h1:eVCvWOmyouKY+3uqTkzn7mLYW7bV/+3ihkTgoftHdtU=
+github.com/FlyTOmeLight/server-go v0.18.1 h1:N//z3KKm35HlW7y28POHYDOkQxOnA8akjZFQu2wUe2w=
+github.com/FlyTOmeLight/server-go v0.18.1/go.mod h1:eVCvWOmyouKY+3uqTkzn7mLYW7bV/+3ihkTgoftHdtU=
 github.com/HuaweiCloudDeveloper/gaussdb-go v1.0.0-rc1 h1:OIZ83SgbK0ImF/vKFSfNoCAQWQySx5sYhj0RgsWbMbA=
 github.com/HuaweiCloudDeveloper/gaussdb-go v1.0.0-rc1/go.mod h1:Xf3AtRet+/ygewEMfzt0FbIFydPkv47Hx5Xz3w07+yo=
 github.com/andybalholm/brotli v1.2.6 h1:ftYnfj6usCp+UGV5kSJ3+chpMQgU+gJf/AxsUQ52REI=
