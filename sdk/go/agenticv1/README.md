@@ -25,7 +25,7 @@ func ReadAgent(ctx context.Context, client *sdk.Client, agentID string) (*sdk.Ag
 }
 ```
 
-实际应用保存 Agent 和 Session ID，后续消息调用 `client.Sessions.SendMessage`。`Idempotency-Key` 在同一 tenant、owner 下去重，不重放其他租户的 Run；应用应为每条新消息生成并保存唯一编号，网络失败重试时复用它。客户端不自动创建编号或重试。
+实际应用保存 Agent 和 Session ID，后续消息调用 `client.Sessions.SendMessage`。`Idempotency-Key` 在同一 tenant、owner 下去重，不重放其他租户的 Run；应用应为每条新消息生成并保存唯一编号，网络失败重试时复用它。客户端不自动创建编号或重试。需要从某一已完成轮次开新分支时，调用 `client.Sessions.Fork(ctx, &sdk.ForkSessionRequest{SessionID: sessionID, ThroughSeq: &seq})` 创建独立分支会话（若截断轮次有已确认的 LayerFS 沙箱检查点，返回对象同步携带 `RestoreFromSandboxID`，并可在 `ExecutionSpec.SessionID` 中续跑自动恢复）。
 
 `Sessions.SendMessage` 的响应 `Created` 表示是否创建新任务：202 为 true，200 幂等回放为 false。提交成功只代表服务接受任务；通过 `Runs.Get`、`Sessions.ListMessages` 或事件流获取执行结果。
 

@@ -50,8 +50,10 @@ func newRoutes(
 		WithProjectWriteCheck(authentication.ProjectWrite)
 	exec = exec.WithMemoryRecaller(memorySvc).WithProjectReadCheck(authentication.ProjectRead)
 	r := &routes{
-		agent:           agent.NewController(agent.NewService(store.DB(), artifact)),
-		session:         session.NewController(session.NewService(store, exec)),
+		agent: agent.NewController(agent.NewService(store.DB(), artifact)),
+		session: session.NewController(
+			session.NewServiceWithProjectRead(store, exec, authentication.ProjectRead),
+		),
 		run:             run.NewController(store, exec, cache, callbackCfg),
 		memory:          appmemory.NewController(memorySvc),
 		sandboxStore:    sandboxStore,

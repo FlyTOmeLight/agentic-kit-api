@@ -2745,6 +2745,99 @@ const docTemplateAgentic = `{
                 }
             }
         },
+        "/v1/sessions/{id}/fork": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "在单事务内复制来源会话的作用域、历史消息与压缩水位；若截断轮次存在已确认的 LayerFS 沙箱检查点，同步绑定 restoreFromSandboxID。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Session"
+                ],
+                "summary": "分叉会话",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "来源会话 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "JSON 请求",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.ForkSessionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "成功",
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.Session"
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效或超出分叉消息上限",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "身份校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "缺少项目读权限",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "来源会话或截止序号不存在",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "截断点不在已完成轮次边界、存在交错未终态任务或工作区检查点尚未保存",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "413": {
+                        "description": "请求体超过限制",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "权限校验依赖暂不可用",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/sessions/{id}/messages": {
             "get": {
                 "security": [
@@ -3396,6 +3489,22 @@ const docTemplateAgentic = `{
                 },
                 "scope": {
                     "$ref": "#/definitions/workspace.Scope"
+                },
+                "sessionID": {
+                    "type": "string"
+                }
+            }
+        },
+        "agenticv1.ForkSessionRequest": {
+            "type": "object",
+            "properties": {
+                "throughSeq": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "title": {
+                    "type": "string",
+                    "maxLength": 200
                 }
             }
         },
@@ -3757,11 +3866,20 @@ const docTemplateAgentic = `{
                 "createdAt": {
                     "type": "string"
                 },
+                "forkedThroughSeq": {
+                    "type": "integer"
+                },
                 "id": {
                     "type": "string"
                 },
                 "messageSeq": {
                     "type": "integer"
+                },
+                "parentSessionID": {
+                    "type": "string"
+                },
+                "restoreFromSandboxID": {
+                    "type": "string"
                 },
                 "title": {
                     "type": "string"
@@ -4180,11 +4298,20 @@ const docTemplateAgentic = `{
                 "createdAt": {
                     "type": "string"
                 },
+                "forkedThroughSeq": {
+                    "type": "integer"
+                },
                 "id": {
                     "type": "string"
                 },
                 "messageSeq": {
                     "type": "integer"
+                },
+                "parentSessionID": {
+                    "type": "string"
+                },
+                "restoreFromSandboxID": {
+                    "type": "string"
                 },
                 "title": {
                     "type": "string"

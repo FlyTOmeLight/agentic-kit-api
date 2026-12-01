@@ -558,3 +558,32 @@ func TestExecutionReadSkillFileAndConfigSkills(t *testing.T) {
 		t.Fatalf("ReadSkillFile = %+v err=%v", got, err)
 	}
 }
+
+func TestSessionForkClient(t *testing.T) {
+	seq := int64(4)
+	client := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/sessions/sess-1/fork" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		var body struct {
+			ThroughSeq *int64 `json:"throughSeq"`
+			Title      string `json:"title"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+			body.ThroughSeq == nil || *body.ThroughSeq != 4 || body.Title != "alt" {
+			t.Errorf("unexpected body = %+v err=%v", body, err)
+		}
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(
+			w,
+			`{"id":"sess-2","agentID":"a1","title":"alt","messageSeq":4,"parentSessionID":"sess-1","forkedThroughSeq":4,"restoreFromSandboxID":"sbx-1"}`,
+		)
+	})
+	got, err := client.Sessions.Fork(t.Context(), &sdk.ForkSessionRequest{
+		SessionID: "sess-1", ThroughSeq: &seq, Title: "alt",
+	})
+	if err != nil || got.ID != "sess-2" || got.ParentSessionID != "sess-1" ||
+		got.ForkedThroughSeq == nil || *got.ForkedThroughSeq != 4 || got.RestoreFromSandboxID != "sbx-1" {
+		t.Fatalf("Fork = %+v err=%v", got, err)
+	}
+}

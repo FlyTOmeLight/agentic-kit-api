@@ -29,6 +29,18 @@ func (c *sessionClient) Get(ctx context.Context, req *GetSessionRequest) (*Sessi
 	)
 }
 
+func (c *sessionClient) Fork(ctx context.Context, req *ForkSessionRequest) (*Session, error) {
+	return jsonResult[Session](
+		ctx,
+		c.transport,
+		http.MethodPost,
+		"/v1/sessions/"+url.PathEscape(req.SessionID)+"/fork",
+		req,
+		nil,
+		http.StatusCreated,
+	)
+}
+
 func (c *sessionClient) List(ctx context.Context, req *ListSessionsRequest) (*Page[Session], error) {
 	q := req.PageOptions.query()
 	if req.AgentID != "" {

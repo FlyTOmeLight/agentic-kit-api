@@ -132,7 +132,7 @@
 | **P0** | 3 | Worker 侧子智能体（Sub-Agent / `ChildRun`）执行闭环 | API + Worker | `已完成` | API `v0.9.0` + Worker `v0.4.0` 双仓落地双模式委派（模式 A `subAgents` 提交期冻结与独立单价 + 模式 B `selfDelegate` 动态分裂）、单事务 `SpawnChildAndAwait`、统一终态收口与防死锁锁序、`child:` 回调隔离及 Worker `delegate_subagent` 护栏 |
 | **P0** | 4 | 多模态附件输入与产物文件索引契约 | API + Worker + SDK | `已完成` | API `v0.10.0` + Worker `v0.5.0` 双仓落地类型化 `Attachment`/`FileArtifact`/`ModelSpec.inputModalities`、`artifact-go ResolveAttachment` 强鉴权与版本冻结、单事务 `FinishStepWithArtifacts`、`context-v4` 视觉 token/文本字节分离计量与 `files` 固定索引块（支持 AIO/Sandbox 恢复链可读性区分），以及 Worker `UserInputMultiContent` 安全渲染与产物自动追踪 |
 | **P1** | 5 | 按需加载的通用 Skill 挂载协议（不含技能市场） | API + Worker + SDK | `已完成` | 依托 `artifact-go v0.5.2`（`agent-skill`）实现零数据库迁移提交期清单冻结、`context-v4` `skills` 目录摘要、受控租约读接口 `POST /internal/v1/worker/runs/{id}/skills/read`（短期 `download` grant + S3 读取 + 有界缓存），以及 Worker `load_skill` 只读工具、`durable_step` 重放与 16 KiB `Exempt`/`skill` pin 压缩降级保护 |
-| **P1** | 6 | 会话分支（Session Fork）与工作区检查点联动分叉 | API + SDK | `待实施` | 按历史消息序号分叉会话并关联 `restoreFromSandboxId` |
+| **P1** | 6 | 会话分支（Session Fork）与工作区检查点联动分叉 | API + SDK | `已完成` | 新增 `POST /v1/sessions/{id}/fork` 与 `Sessions.Fork` SDK，单事务复制作用域/历史消息（≤5000）/推导压缩水位，拦截交错 `Blocked` Run 与子会话分叉，联动绑定 LayerFS `restoreFromSandboxID` 并在 `ExecutionSpec.sessionID` 续跑时自动校验 profile/workspace 并冻结恢复链与文件索引 |
 | **P1** | 7 | 沙箱会话级热复用（Idle TTL）与受限浏览器工具集 | API + Worker | `待实施` | 降低高频对话 Pod 冷启动耗时，补充内网拦截浏览器能力 |
 | **P1** | 8 | Memory 演进：`ProjectShared`、受控记忆提议与混合检索 | API | `待实施` | 补齐项目共享读写授权、候选提议流程及 PostgreSQL 全文/向量召回 |
 | **P2** | 9 | 明确零消费场景的模型限流/瞬时网络退避重试 | Worker | `待实施` | 与未知消费 `Blocked` 隔离，仅对明确未计费瞬态失败自动退避重试 |
@@ -148,7 +148,7 @@
   4. **多模态附件与产物索引（`P0-4`，已完成）**：已落地类型化 `Attachment`/`FileArtifact`/`ModelSpec.inputModalities`、公网 `https://` 直传 SSRF 拦截、`artifact-go ResolveAttachment` 强鉴权与版本冻结、单事务 `FinishStepWithArtifacts`、`context-v4` 视觉 token 计量与 `files` 固定索引块，以及 Worker `UserInputMultiContent` 安全渲染。
 * **P1（中期高优，强化长程协同与上下文效率）**
   5. **通用 Skill 挂载协议（`P1-5`，已完成）**：不引入技能市场与收藏夹产品接口，技能版本与文件完全托管在 `artifact-go`（`agent-skill`）；API 提交期冻结不可变版本与文件清单并注入 `skills` 目录摘要，通过 `/internal/v1/worker/runs/{id}/skills/read` 按有效租约与 Run 权威身份发放短期下载凭证读取；Worker 暴露内置只读 `load_skill` 工具（`durable_step` 防重复拉取），并在压缩中保护最新 `SKILL.md`（超限时自动降级为重载提示）。
-  6. **会话分支与检查点联动分叉（`P1-6`）**：为 [session/router.go](../internal/app/session/router.go) 增加 `POST /v1/sessions/:id/fork`，按指定截止序号在单事务内复制 `ResultScope`、压缩水位摘要与历史消息；若该轮次存在 LayerFS 沙箱检查点，同步绑定 `restoreFromSandboxId`。
+  6. **会话分支与检查点联动分叉（`P1-6`，已完成）**：在 [session/router.go](../internal/app/session/router.go) 与 [session_fork.go](../pkg/durable/session_fork.go) 落地 `POST /v1/sessions/:id/fork` 及 `Sessions.Fork` SDK，按已完成轮次边界在单事务内复制作用域、推导压缩水位摘要与历史消息（保留原 `runID` 溯源），联动绑定 LayerFS 检查点 `restoreFromSandboxID`，并扩展 `ExecutionSpec.sessionID`、`loadConversationHistory` 与 `loadSessionFileIndex` 支持多级分叉续跑与工作区恢复。
   7. **沙箱会话级热复用与受限浏览器工具（`P1-7`）**：在现有跨 Run 保存恢复流水线（[LayerFS 保存与恢复](sandbox-center/layerfs-save-verification.md)）之外，为高频交互会话提供短时 Idle TTL 热保活租约，空闲超时后再走 LayerFS 保存释放；并在 Worker `toolsets` 中扩展内置 SSRF 私网拦截的受限浏览器工具集。
   8. **Memory 体系演进（`P1-8`）**：按 [Memory 设计](memory-design.md) 补齐基于 Forge 读写权限的 `ProjectShared` 共享记忆维护与召回；引入受控的候选记忆提议（Memory Proposal）流程（个人可自动生效、项目共享需人工确认）；结合 PostgreSQL `pg_trgm` / 全文检索或可选 `pgvector` 增强语义召回，避免引入 OpenSearch 额外依赖。
 * **P2（规模化生产运维护栏）**

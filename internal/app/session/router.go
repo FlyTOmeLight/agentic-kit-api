@@ -13,6 +13,7 @@ func (h *Controller) RegisterRoutes(v1 *core.RouterGroup) {
 	sessions.POST("", h.createSession)
 	sessions.GET("", h.listSessions)
 	sessions.GET("/:id", h.getSession)
+	sessions.POST("/:id/fork", h.forkSession)
 	sessions.GET("/:id/messages", h.listMessages)
 	sessions.POST("/:id/messages", h.submitMessage)
 	sessions.GET("/:id/runs", h.listSessionRuns)

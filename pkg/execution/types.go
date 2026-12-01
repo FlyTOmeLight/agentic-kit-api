@@ -309,12 +309,21 @@ type Goal struct {
 
 // Session is a conversation bound to one Agent across multiple runs.
 type Session struct {
-	ID         string    `json:"id"`
-	AgentID    string    `json:"agentID"`
-	Title      string    `json:"title"`
-	MessageSeq int64     `json:"messageSeq"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	ID                   string    `json:"id"`
+	AgentID              string    `json:"agentID"`
+	Title                string    `json:"title"`
+	MessageSeq           int64     `json:"messageSeq"`
+	ParentSessionID      string    `json:"parentSessionID,omitempty"`
+	ForkedThroughSeq     *int64    `json:"forkedThroughSeq,omitempty"`
+	RestoreFromSandboxID string    `json:"restoreFromSandboxID,omitempty"`
+	CreatedAt            time.Time `json:"createdAt"`
+	UpdatedAt            time.Time `json:"updatedAt"`
+}
+
+// ForkSessionOptions configures a synchronous session branch snapshot.
+type ForkSessionOptions struct {
+	ThroughSeq *int64
+	Title      string
 }
 
 // SessionMessage embeds Message so its fields flatten into the public JSON shape.
@@ -333,6 +342,7 @@ type ExecutionSpec struct {
 	Attachments  []Attachment       `json:"attachments,omitempty"`
 	Filesystem   *FilesystemBinding `json:"filesystem,omitempty"`
 	Scope        *workspace.Scope   `json:"scope"`
+	SessionID    string             `json:"sessionID,omitempty"`
 	AgentID      string             `json:"agentID"`
 	AgentVersion int64              `json:"agentVersion"`
 	Query        string             `json:"query"`

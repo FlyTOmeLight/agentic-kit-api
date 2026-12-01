@@ -39,11 +39,16 @@ func loadSessionFileIndex(
 		tenantFilter = scope.TenantID
 	}
 	const query = `
-WITH RECURSIVE completed AS (
+WITH RECURSIVE session_runs AS (
+	SELECT DISTINCT m.run_id
+	FROM agent_message AS m
+	JOIN agent_session AS s ON s.id = m.session_id
+	WHERE m.session_id = ? AND s.owner_id = ? AND (? = '' OR s.tenant_id = ?)
+), completed AS (
 	SELECT r.id, r.epoch, r.spec->'filesystem' AS filesystem
 	FROM durable_run AS r
-	JOIN agent_session AS s ON s.id = r.session_id AND s.tenant_id = r.tenant_id AND s.owner_id = r.owner_id
-	WHERE r.session_id = ? AND r.owner_id = ? AND r.status = 'Completed'
+	JOIN session_runs AS sr ON sr.run_id = r.id
+	WHERE r.owner_id = ? AND r.status = 'Completed'
 	  AND (? = '' OR r.tenant_id = ?)
 ), restored(sandbox_id) AS (
 	SELECT CAST(? AS text) WHERE ? <> ''
@@ -96,7 +101,8 @@ SELECT uri, value->>'name' AS name, value->>'mediaType' AS media_type,
 		END, false) AS accessible
 FROM recent AS r ORDER BY seq DESC, position DESC`
 	var files []contextbuilder.FileIndexEntry
-	err := tx.Raw(query, session, owner, tenantFilter, tenantFilter, restore, restore,
+	err := tx.Raw(query, session, owner, tenantFilter, tenantFilter,
+		owner, tenantFilter, tenantFilter, restore, restore,
 		session, maxFileIndexCandidateMessages, contextbuilder.MaxFileIndexEntries,
 		provider, endpoint, workspace).Scan(&files).Error
 	return files, err

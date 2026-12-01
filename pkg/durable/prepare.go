@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 
@@ -134,6 +135,16 @@ func PrepareApplicationSubmission(
 				(spec.Filesystem.ProfileID != "" || spec.Filesystem.RestoreFromSandboxID != "") {
 				return execution.PreparedSubmission{}, ErrInvalid
 			}
+			if spec.Filesystem.Provider == "Sandbox" && spec.Filesystem.RestoreFromSandboxID == "" {
+				if err := bindForkRestoreCheckpoint(
+					tx,
+					facts.Owner,
+					facts.SessionID,
+					spec.Filesystem,
+				); err != nil {
+					return execution.PreparedSubmission{}, err
+				}
+			}
 		} else if spec.Filesystem != nil {
 			return execution.PreparedSubmission{}, ErrInvalid
 		}
@@ -171,6 +182,69 @@ func anySubAgentHasToolsets(subAgents []execution.SubAgentSnapshot) bool {
 	return false
 }
 
+// bindForkRestoreCheckpoint auto-binds a forked session's LayerFS restore
+// source into the frozen run spec until this forked session produces its own
+// confirmed sandbox checkpoint. Workspace and profile compatibility are checked
+// strictly so incompatible requests fail with ErrConflict instead of dropping
+// the workspace silently.
+func bindForkRestoreCheckpoint(
+	tx *gorm.DB,
+	owner, sessionID string,
+	filesystem *execution.FilesystemBinding,
+) error {
+	var sessionRow table.Session
+	if err := table.TenantQuery(tx.Statement.Context, tx).
+		Select("restore_from_sandbox_id", "restore_from_profile_id").
+		Where("id = ? AND owner_id = ?", sessionID, owner).
+		Take(&sessionRow).Error; err != nil {
+		return recordError(err)
+	}
+	if sessionRow.RestoreFromSandboxID == "" {
+		return nil
+	}
+	var ownInFlight int64
+	if err := tx.Raw(
+		`SELECT COUNT(*)
+		 FROM durable_run AS r
+		 JOIN durable_run_environment AS e ON e.run_id = r.id AND e.run_epoch = r.epoch
+		 WHERE r.session_id = ? AND r.owner_id = ?
+		   AND e.status IN (?, ?)`,
+		sessionID, owner, EnvironmentPreparing, EnvironmentActive,
+	).Scan(&ownInFlight).Error; err != nil {
+		return err
+	}
+	if ownInFlight > 0 {
+		return ErrConflict
+	}
+	var ownConfirmed int64
+	if err := tx.Raw(
+		`SELECT COUNT(*)
+		 FROM durable_run AS r
+		 JOIN durable_run_environment AS e ON e.run_id = r.id AND e.run_epoch = r.epoch
+		 WHERE r.session_id = ? AND r.owner_id = ? AND r.status = ?
+		   AND e.status = ? AND e.saved_checkpoint <> '' AND e.sandbox_id <> ''`,
+		sessionID, owner, Completed, EnvironmentReleased,
+	).Scan(&ownConfirmed).Error; err != nil {
+		return err
+	}
+	if ownConfirmed > 0 {
+		return nil
+	}
+	ws := path.Clean(filesystem.Workspace)
+	if ws != "/workspace" && !strings.HasPrefix(ws, "/workspace/") {
+		return ErrConflict
+	}
+	reqProfile := filesystem.ProfileID
+	if reqProfile == "" {
+		reqProfile = "coding"
+	}
+	if sessionRow.RestoreFromProfileID != "" && reqProfile != sessionRow.RestoreFromProfileID {
+		return ErrConflict
+	}
+	filesystem.RestoreFromSandboxID = sessionRow.RestoreFromSandboxID
+	return nil
+}
+
 // loadConversationHistory returns complete stored turns oldest first. A Run is
 // one turn: its User message, assistant decisions and paired tool results stay
 // together. Incomplete turns are omitted rather than injecting orphan calls.
@@ -184,43 +258,55 @@ func loadConversationHistory(tx *gorm.DB, owner, session string) ([]contextbuild
 		return nil, "", recordError(err)
 	}
 
-	var runs []table.Run
-	if err := table.TenantQuery(ctx, tx).Model(&table.Run{}).
-		Select("id").
-		Where("owner_id = ? AND session_id = ?", owner, session).
-		Order("created_at, id").
-		Find(&runs).
-		Error; err != nil {
-		return nil, "", err
+	tenantFilter := ""
+	if scope, scoped := access.FromContext(ctx); scoped {
+		tenantFilter = scope.TenantID
 	}
-	if len(runs) == 0 {
-		return nil, sessionRow.CompactedSummary, nil
+	type storedMessageRow struct {
+		Seq              int64
+		RunID            string
+		Message          execution.Message `gorm:"serializer:json"`
+		CrossedWatermark bool
 	}
-	ids := make([]string, len(runs))
-	for i := range runs {
-		ids[i] = runs[i].ID
-	}
-	var stored []table.Message
-	if err := tx.Where("session_id = ? AND run_id IN ? AND seq > ?", session, ids, sessionRow.CompactedThroughSeq).
-		Order("seq").
+	var stored []storedMessageRow
+	if err := tx.Table("agent_message AS m").
+		Select(
+			"m.seq, m.run_id, m.message, "+
+				"EXISTS (SELECT 1 FROM agent_message AS prev WHERE prev.session_id = m.session_id AND prev.run_id = m.run_id AND prev.seq <= ?) AS crossed_watermark",
+			sessionRow.CompactedThroughSeq,
+		).
+		Joins("JOIN durable_run AS r ON r.id = m.run_id").
+		Where(
+			"m.session_id = ? AND m.seq > ? AND r.owner_id = ? AND (? = '' OR r.tenant_id = ?)",
+			session, sessionRow.CompactedThroughSeq, owner, tenantFilter, tenantFilter,
+		).
+		Order("m.seq").
 		Find(&stored).
 		Error; err != nil {
 		return nil, "", err
 	}
-	var boundaryRun string
-	if sessionRow.CompactedThroughSeq > 0 && len(stored) > 0 &&
-		stored[0].Seq == sessionRow.CompactedThroughSeq+1 {
-		// CompactRun keeps an assistant boundary, including the final answer
-		// appended at completion when the earlier turn was fully compacted.
-		boundaryRun = stored[0].RunID
+	if len(stored) == 0 {
+		return nil, sessionRow.CompactedSummary, nil
 	}
-	byRun := make(map[string][]execution.Message, len(runs))
+	boundaryRuns := make(map[string]bool)
+	if sessionRow.CompactedThroughSeq > 0 {
+		for _, message := range stored {
+			if message.CrossedWatermark {
+				boundaryRuns[message.RunID] = true
+			}
+		}
+	}
+	var runOrder []string
+	byRun := make(map[string][]execution.Message)
 	for _, message := range stored {
+		if _, seen := byRun[message.RunID]; !seen {
+			runOrder = append(runOrder, message.RunID)
+		}
 		byRun[message.RunID] = append(byRun[message.RunID], message.Message)
 	}
-	groups := make([]contextbuilder.MessageGroup, 0, len(runs))
-	for _, run := range runs {
-		if group, ok := completeHistoryGroup(run.ID, byRun[run.ID], run.ID == boundaryRun); ok {
+	groups := make([]contextbuilder.MessageGroup, 0, len(runOrder))
+	for _, runID := range runOrder {
+		if group, ok := completeHistoryGroup(runID, byRun[runID], boundaryRuns[runID]); ok {
 			groups = append(groups, group)
 		}
 	}

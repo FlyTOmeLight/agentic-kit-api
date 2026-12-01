@@ -68,6 +68,14 @@ func TestInitCreatesTargetSchemaAndIsRepeatable(t *testing.T) {
 		t.Fatal("waiting columns missing")
 	}
 	for _, column := range []string{
+		"parent_session_id", "forked_through_seq", "fork_count",
+		"restore_from_sandbox_id", "restore_from_profile_id",
+	} {
+		if !db.Migrator().HasColumn(&table.Session{}, column) {
+			t.Fatalf("session column %s missing", column)
+		}
+	}
+	for _, column := range []string{
 		"goal_id", "parent_run_id", "parent_step_id", "waiting_external_ref",
 		"pending_steer", "compacted_summary", "first_kept_seq", "stall_mark",
 		"tokens_used", "cost_usd",

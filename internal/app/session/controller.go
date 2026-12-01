@@ -1,6 +1,8 @@
 package session
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -69,6 +71,65 @@ func (h *Controller) getSession(c *core.Context) {
 		return
 	}
 	c.JSON(200, s)
+}
+
+// forkSession 从指定截止消息序号分叉创建新会话。
+// @Summary 分叉会话
+// @Tags Session
+// @Description 在单事务内复制来源会话的作用域、历史消息与压缩水位；若截断轮次存在已确认的 LayerFS 沙箱检查点，同步绑定 restoreFromSandboxID。
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "来源会话 ID"
+// @Param request body agenticv1.ForkSessionRequest false "JSON 请求"
+// @Success 201 {object} agenticv1.Session "成功"
+// @Failure 400 {object} serrors.Error "参数无效或超出分叉消息上限"
+// @Failure 401 {object} serrors.Error "身份校验失败"
+// @Failure 403 {object} serrors.Error "缺少项目读权限"
+// @Failure 404 {object} serrors.Error "来源会话或截止序号不存在"
+// @Failure 409 {object} serrors.Error "截断点不在已完成轮次边界、存在交错未终态任务或工作区检查点尚未保存"
+// @Failure 413 {object} serrors.Error "请求体超过限制"
+// @Failure 500 {object} serrors.Error "内部错误"
+// @Failure 503 {object} serrors.Error "权限校验依赖暂不可用"
+// @Router /v1/sessions/{id}/fork [post]
+func (h *Controller) forkSession(c *core.Context) {
+	var req sdk.ForkSessionRequest
+	if c.Request.Body != nil && c.Request.ContentLength < 0 {
+		var peek [1]byte
+		n, err := c.Request.Body.Read(peek[:])
+		if err == io.EOF && n == 0 {
+			c.Request.ContentLength = 0
+		} else if n > 0 {
+			c.Request.Body = struct {
+				io.Reader
+				io.Closer
+			}{
+				Reader: io.MultiReader(bytes.NewReader(peek[:n]), c.Request.Body),
+				Closer: c.Request.Body,
+			}
+		} else if err != nil {
+			serrors.AbortWithError(c, err)
+			return
+		}
+	}
+	if err := binder.Bind(c, &req).All().Error(); err != nil {
+		serrors.AbortWithError(c, err)
+		return
+	}
+	s, err := h.service.ForkSession(
+		c.Request.Context(),
+		auth.UserID(c),
+		req.SessionID,
+		durable.ForkSessionOptions{
+			ThroughSeq: req.ThroughSeq,
+			Title:      req.Title,
+		},
+	)
+	if err != nil {
+		apperror.Respond(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, s)
 }
 
 // listSessions 列出会话。

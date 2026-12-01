@@ -6,6 +6,7 @@ import "context"
 type SessionAPI interface {
 	Create(ctx context.Context, req *CreateSessionRequest) (*Session, error)
 	Get(ctx context.Context, req *GetSessionRequest) (*Session, error)
+	Fork(ctx context.Context, req *ForkSessionRequest) (*Session, error)
 	List(ctx context.Context, req *ListSessionsRequest) (*Page[Session], error)
 
 	// SendMessage sets response.Created=false on idempotent replay; reuse the key for retries.

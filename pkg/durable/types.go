@@ -74,6 +74,8 @@ type AgentVersion = agent.AgentVersion
 
 type Session = execution.Session
 
+type ForkSessionOptions = execution.ForkSessionOptions
+
 type SessionMessage = execution.SessionMessage
 
 type Spec = execution.Spec

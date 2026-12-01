@@ -32,8 +32,8 @@ func CompileRunSpec(
 		Toolsets:      slices.Clone(config.Toolsets),
 		MaxTurns:      config.MaxTurns,
 		SelfDelegate:  config.SelfDelegate,
-		Scope:         scope,
-		Filesystem:    filesystem,
+		Scope:         clonePointer(scope),
+		Filesystem:    clonePointer(filesystem),
 	}
 }
 

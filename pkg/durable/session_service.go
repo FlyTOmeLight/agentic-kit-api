@@ -5,16 +5,25 @@ import (
 	"strings"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 )
 
 func sessionFromRow(r table.Session) *Session {
+	var forkedThrough *int64
+	if r.ParentSessionID != "" {
+		seq := r.ForkedThroughSeq
+		forkedThrough = &seq
+	}
 	return &Session{
-		ID:         r.ID,
-		AgentID:    r.AgentID,
-		Title:      r.Title,
-		MessageSeq: r.MessageSeq,
-		CreatedAt:  r.CreatedAt.UTC(),
-		UpdatedAt:  r.UpdatedAt.UTC(),
+		ID:                   r.ID,
+		AgentID:              r.AgentID,
+		Title:                r.Title,
+		MessageSeq:           r.MessageSeq,
+		ParentSessionID:      r.ParentSessionID,
+		ForkedThroughSeq:     forkedThrough,
+		RestoreFromSandboxID: r.RestoreFromSandboxID,
+		CreatedAt:            r.CreatedAt.UTC(),
+		UpdatedAt:            r.UpdatedAt.UTC(),
 	}
 }
 
@@ -42,7 +51,11 @@ func (s *Store) CreateSession(ctx context.Context, owner, agent, title string) (
 
 func (s *Store) Session(ctx context.Context, owner, id string) (*Session, error) {
 	var r table.Session
-	if err := table.TenantQuery(ctx, s.db).Where("owner_id = ? AND id = ?", owner, id).Take(&r).Error; err != nil {
+	q := table.TenantQuery(ctx, s.db).Where("owner_id = ? AND id = ?", owner, id)
+	if scope, scoped := access.FromContext(ctx); scoped {
+		q = q.Where("project_id = ?", scope.ProjectID)
+	}
+	if err := q.Take(&r).Error; err != nil {
 		return nil, recordError(err)
 	}
 	return sessionFromRow(r), nil
@@ -53,6 +66,9 @@ func (s *Store) Sessions(ctx context.Context, owner, agent, after string, limit 
 		return nil, ErrInvalid
 	}
 	q := table.TenantQuery(ctx, s.db).Where("owner_id = ? AND id > ?", owner, after)
+	if scope, scoped := access.FromContext(ctx); scoped {
+		q = q.Where("project_id = ?", scope.ProjectID)
+	}
 	if agent != "" {
 		q = q.Where("agent_id = ?", agent)
 	}

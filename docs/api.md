@@ -14,7 +14,8 @@ Go 请求与响应类型统一定义在 [sdk](../sdk/go/agenticv1)，调用方�
 | GET /v1/agents/{id}/versions/{number} | 读取不可变版本 | 无 |
 | POST /v1/sessions | 创建会话，返回 201 | agentID、可选 title |
 | GET /v1/sessions | 会话列表 | 可选 agentID；after、limit |
-| GET /v1/sessions/{id} | 读取会话及 messageSeq | 无 |
+| GET /v1/sessions/{id} | 读取会话及 messageSeq（含分叉来源与检查点关联） | 无 |
+| POST /v1/sessions/{id}/fork | 从指定已完成截止序号分叉创建新会话，返回 201 | 可选 throughSeq、title |
 | POST /v1/sessions/{id}/messages | 提交用户消息并创建任务 | query、可选 attachments；Idempotency-Key header 必填 |
 | GET /v1/sessions/{id}/messages | 按序读取消息 | after（消息 seq）、limit |
 | GET /v1/sessions/{id}/runs | 查询会话任务与状态 | after、limit |
@@ -195,6 +196,18 @@ Completed Run 的原沙箱可为 command 验收继续续租。完成事务为满
 Agent 定义先通过 `/v1/agents` 创建、编辑与发布。应用执行必须引用明确的发布版本，不能传入 systemPrompt、model、tools 或 maxTurns。运行时读取该版本并冻结完整执行快照；不创建临时 Agent。旧的内联定义请求返回 400，不保留第二条定义路径。
 
 同一 owner、tenant、project、task 复用同一个 Session；不同项目的同名 task 不共享历史。后续轮次允许选择同一 Agent 的其他已发布版本，但不能在同一任务中更换 Agent 身份。同一会话已有活动 Run 时返回 409。上下文策略与普通聊天一致。
+
+若应用希望在已分叉会话上续跑，可在 `ExecutionSpec` 中传入可选 `sessionID`（仅允许指向分叉会话 `parentSessionID != ""`，且必须严格匹配同一 tenant、project、owner 与 `agentID`，跨项目返回 404，非分叉会话或 Agent 不匹配返回 409）。当该分叉会话绑定了 `restoreFromSandboxID`、自身尚未产出新的已确认沙箱检查点且本次请求的 `filesystem.provider == "Sandbox"` 未显式指定 `restoreFromSandboxId` 时，提交事务会自动校验 `workspace` 位于 `/workspace` 下且 `profileId`（省略默认 `coding`）与来源检查点一致（不兼容返回 409），并将 `restoreFromSandboxId` 写入本次 Run 冻结的 `spec.filesystem` 与上下文文件索引；沙箱销毁确认与 profile revision 一致性仍由 sandbox-center 在申请环境时以 409 兜底校验。
+
+### 会话分支（Session Fork）
+
+`POST /v1/sessions/{id}/fork` 在单事务内同步复制来源会话的作用域（`tenant/project/owner`）、`agentID`、压缩水位摘要与 `seq <= throughSeq` 的历史消息，返回 `201 Created` 与新 `Session`（包含 `parentSessionID`、`forkedThroughSeq` 与可选 `restoreFromSandboxID`）：
+
+- **权限与隔离**：严格要求来源会话的 `tenant/project/owner` 与当前请求完全一致（跨项目或跨租户返回 404），项目级会话同时校验 Forge 项目 `read` 权限（无权限返回 403）；禁止对子 Agent 内部会话执行分叉（返回 409）。
+- **截断边界与防交错**：`throughSeq` 省略时默认选取最新一条满足干净截断条件的已完成 `Final` 消息（空会话且无未终态 Run 时为 0）；显式传 `0` 创建空分支；显式传正数须落在某条 `Completed` Run 的 `Final` 消息上，且 `seq <= throughSeq` 涉及的全部 Run 均须为终态（`Completed`/`Failed`/`Canceled`，拒绝活跃态及 `Blocked`）且在 `seq > throughSeq` 无后续消息，防止被解除阻塞的交错 Run 切出半截轮次（违反返回 409，序号不存在返回 404）。单次分叉最多复制 5000 条消息，超限返回 400。
+- **标题与压缩水位**：省略 `title` 时按来源会话原子递增的 `fork_count` 自动生成 `<来源标题> (n)`（来源为空时默认 `Fork (n)`，按 UTF-8 边界截断至 200 字节内）。压缩摘要与水位从被复制且 `first_kept_seq - 1 <= throughSeq` 的已完成 Run 中推导最新有效值，既不丢失早期有效摘要，也不泄露截断点之后的未来摘要。
+- **消息与 Run 语义**：被复制的消息保留原 `seq` 与原 `runID` 溯源，新会话从 `throughSeq + 1` 继续编号；`GET /v1/sessions/{id}/runs` 仅返回分叉会话自身新创建的 Run，不复制旧 Run 或重复计费。
+- **LayerFS 检查点联动**：若截至 `throughSeq` 的最近一次使用沙箱的 `Completed` Run 存在进行中的环境（`Preparing`/`Active`，含保存未完成或 `SaveBlocked`），返回 409；若存在唯一 `Released` 且 `saved_checkpoint` 非空的记录，同步绑定 `restoreFromSandboxID`（不静默回退到更早轮次的陈旧检查点）。
 
 幂等键必填。同一 tenant、owner 内同键同输入返回原 Run，包括发布新版本之后的重试；同键不同输入返回 409。不同租户的相同 owner 和请求键不会重放另一租户的 Run。Agent、发布版本不存在或属于其他 tenant/owner 时返回 404。创建会话、Run、输入消息与事件在同一事务提交。应用服务凭据不能下发给浏览器；应用从已验证的用户与任务构造 scope，敏感操作仍动态检查业务权限。
 

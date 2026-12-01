@@ -106,10 +106,6 @@ func (s *Service) prepareChat(
 	if err := execpkg.ValidateSubmittedAttachments(attachments); err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
-	hash := chatRequestHash(session, query, memorySelection, filter, attachments...)
-	if run, err := s.replay(ctx, owner, key, hash); err != nil || run != nil {
-		return ctx, execpkg.SubmitCommand{}, nil, run, err
-	}
 	db := s.store.DB().WithContext(ctx)
 	if conversation.ID == "" {
 		var err error
@@ -117,6 +113,13 @@ func (s *Service) prepareChat(
 		if err != nil {
 			return ctx, execpkg.SubmitCommand{}, nil, nil, recordError(err)
 		}
+		if scope, scoped := access.FromContext(ctx); scoped && conversation.ProjectID != scope.ProjectID {
+			return ctx, execpkg.SubmitCommand{}, nil, nil, durable.ErrNotFound
+		}
+	}
+	hash := chatRequestHash(session, query, memorySelection, filter, attachments...)
+	if run, err := s.replay(ctx, owner, key, hash); err != nil || run != nil {
+		return ctx, execpkg.SubmitCommand{}, nil, run, err
 	}
 	attachments, err := s.resolveAttachments(ctx, identity, attachments)
 	if err != nil {
@@ -443,6 +446,9 @@ func (s *Service) replay(ctx context.Context, owner, key, hash string) (*execpkg
 	}
 	if err != nil {
 		return nil, err
+	}
+	if scope, scoped := access.FromContext(ctx); scoped && row.ProjectID != scope.ProjectID {
+		return nil, durable.ErrConflict
 	}
 	if row.RequestHash != hash {
 		return nil, durable.ErrConflict

@@ -11,6 +11,12 @@ type CreateSessionRequest struct {
 	Title   string `json:"title,omitempty" binding:"max=200"`
 }
 
+type ForkSessionRequest struct {
+	SessionID  string `json:"-" uri:"id" binding:"required,max=128"`
+	ThroughSeq *int64 `json:"throughSeq,omitempty" binding:"omitempty,min=0"`
+	Title      string `json:"title,omitempty" binding:"max=200"`
+}
+
 type SendMessageRequest struct {
 	SessionID      string `json:"-" uri:"id" binding:"required,max=128"`
 	IdempotencyKey string `json:"-" form:"-" uri:"-" header:"Idempotency-Key" binding:"omitempty,max=128"`

@@ -264,6 +264,17 @@ definitions:
         type: string
       scope:
         $ref: '#/definitions/workspace.Scope'
+      sessionID:
+        type: string
+    type: object
+  agenticv1.ForkSessionRequest:
+    properties:
+      throughSeq:
+        minimum: 0
+        type: integer
+      title:
+        maxLength: 200
+        type: string
     type: object
   agenticv1.LeaseCheck:
     properties:
@@ -502,10 +513,16 @@ definitions:
         type: string
       createdAt:
         type: string
+      forkedThroughSeq:
+        type: integer
       id:
         type: string
       messageSeq:
         type: integer
+      parentSessionID:
+        type: string
+      restoreFromSandboxID:
+        type: string
       title:
         type: string
       updatedAt:
@@ -789,10 +806,16 @@ definitions:
         type: string
       createdAt:
         type: string
+      forkedThroughSeq:
+        type: integer
       id:
         type: string
       messageSeq:
         type: integer
+      parentSessionID:
+        type: string
+      restoreFromSandboxID:
+        type: string
       title:
         type: string
       updatedAt:
@@ -2993,6 +3016,66 @@ paths:
       security:
       - BearerAuth: []
       summary: 查询会话
+      tags:
+      - Session
+  /v1/sessions/{id}/fork:
+    post:
+      consumes:
+      - application/json
+      description: 在单事务内复制来源会话的作用域、历史消息与压缩水位；若截断轮次存在已确认的 LayerFS 沙箱检查点，同步绑定 restoreFromSandboxID。
+      parameters:
+      - description: 来源会话 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: JSON 请求
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/agenticv1.ForkSessionRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: 成功
+          schema:
+            $ref: '#/definitions/agenticv1.Session'
+        "400":
+          description: 参数无效或超出分叉消息上限
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "401":
+          description: 身份校验失败
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: 缺少项目读权限
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "404":
+          description: 来源会话或截止序号不存在
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "409":
+          description: 截断点不在已完成轮次边界、存在交错未终态任务或工作区检查点尚未保存
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "413":
+          description: 请求体超过限制
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "503":
+          description: 权限校验依赖暂不可用
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 分叉会话
       tags:
       - Session
   /v1/sessions/{id}/messages:

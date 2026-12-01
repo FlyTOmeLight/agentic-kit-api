@@ -63,18 +63,39 @@ func (tx *Tx) Submit(
 	var run *Run
 	created := false
 	err := func() error {
+		lockTenant := scope.TenantID
+		if !scoped && cmd.Kind == execution.SubmitApplication {
+			lockTenant = cmd.ExecutionSpec.Scope.TenantID
+		}
 		if err := tx.db.Exec(
 			`SELECT pg_advisory_xact_lock(hashtextextended(?,0))`,
-			scope.TenantID+":"+cmd.Owner+":"+cmd.RequestKey,
+			lockTenant+":"+cmd.Owner+":"+cmd.RequestKey,
 		).Error; err != nil {
 			return err
 		}
 		var existing table.Run
-		err := table.TenantQuery(ctx, tx.db).
-			Where("owner_id = ? AND request_key = ?", cmd.Owner, cmd.RequestKey).
-			Take(&existing).
-			Error
+		replayQuery := table.TenantQuery(ctx, tx.db).
+			Where("owner_id = ? AND request_key = ?", cmd.Owner, cmd.RequestKey)
+		if !scoped && cmd.Kind == execution.SubmitApplication {
+			replayQuery = replayQuery.Where("tenant_id = ?", cmd.ExecutionSpec.Scope.TenantID)
+		}
+		err := replayQuery.Take(&existing).Error
 		if err == nil {
+			if cmd.Kind == execution.SubmitApplication &&
+				(existing.TenantID != cmd.ExecutionSpec.Scope.TenantID ||
+					existing.ProjectID != cmd.ExecutionSpec.Scope.ProjectID) {
+				if strings.TrimSpace(cmd.ExecutionSpec.SessionID) != "" &&
+					existing.SessionID == cmd.ExecutionSpec.SessionID {
+					return ErrNotFound
+				}
+				return ErrConflict
+			}
+			if scoped && existing.ProjectID != scope.ProjectID {
+				if cmd.Kind == execution.SubmitChat && existing.SessionID == cmd.SessionID {
+					return ErrNotFound
+				}
+				return ErrConflict
+			}
 			if existing.RequestHash != cmd.RequestHash {
 				return ErrConflict
 			}
@@ -197,7 +218,11 @@ func lockSubmitSession(ctx context.Context, tx *gorm.DB, cmd execution.SubmitCom
 	switch cmd.Kind {
 	case execution.SubmitChat:
 		var conversation table.Session
-		if err := table.TenantQuery(ctx, tx).Where("owner_id = ? AND id = ?", cmd.Owner, cmd.SessionID).
+		q := table.TenantQuery(ctx, tx).Where("owner_id = ? AND id = ?", cmd.Owner, cmd.SessionID)
+		if scope, scoped := access.FromContext(ctx); scoped {
+			q = q.Where("project_id = ?", scope.ProjectID)
+		}
+		if err := q.
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Take(&conversation).
 			Error; err != nil {
@@ -206,6 +231,25 @@ func lockSubmitSession(ctx context.Context, tx *gorm.DB, cmd execution.SubmitCom
 		return conversation.ID, conversation.AgentID, nil
 	case execution.SubmitApplication:
 		input := cmd.ExecutionSpec
+		if strings.TrimSpace(input.SessionID) != "" {
+			var session table.Session
+			err := table.TenantQuery(ctx, tx).Where("owner_id = ? AND id = ?", cmd.Owner, input.SessionID).
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Take(&session).
+				Error
+			if err != nil {
+				return "", "", recordError(err)
+			}
+			if session.TenantID != input.Scope.TenantID || session.ProjectID != input.Scope.ProjectID {
+				return "", "", ErrNotFound
+			}
+			// Explicit SessionID on SubmitApplication is restricted to forked sessions
+			// so callers cannot inject application runs into arbitrary chat sessions.
+			if session.ParentSessionID == "" || session.AgentID != input.AgentID {
+				return "", "", ErrConflict
+			}
+			return session.ID, session.AgentID, nil
+		}
 		identity, _ := json.Marshal(
 			[]string{cmd.Owner, input.Scope.TenantID, input.Scope.ProjectID, input.Scope.TaskID},
 		)
