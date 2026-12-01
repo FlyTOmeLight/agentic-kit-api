@@ -5,6 +5,7 @@ package execution
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
@@ -106,9 +107,10 @@ type SkillFileContent struct {
 
 // Spec is an immutable snapshot. Credentials are environment references, never secret values.
 type Spec struct {
-	Attachments     []Attachment     `json:"attachments,omitempty"`
-	PricingFrozen   bool             `json:"pricingFrozen,omitempty"`
-	PricingSnapshot *PricingSnapshot `json:"pricingSnapshot,omitempty"`
+	Browser         *agent.BrowserPolicy `json:"browser,omitempty"`
+	Attachments     []Attachment         `json:"attachments,omitempty"`
+	PricingFrozen   bool                 `json:"pricingFrozen,omitempty"`
+	PricingSnapshot *PricingSnapshot     `json:"pricingSnapshot,omitempty"`
 
 	Toolsets   []string           `json:"toolsets,omitempty"`
 	Filesystem *FilesystemBinding `json:"filesystem,omitempty"`
@@ -128,7 +130,21 @@ type Spec struct {
 	SubAgents     []SubAgentSnapshot    `json:"subAgents,omitempty"`
 }
 
+// UsesBrowser reports whether the run or a frozen sub-agent needs a browser sandbox.
+func (s Spec) UsesBrowser() bool {
+	if slices.Contains(s.Toolsets, agent.ToolsetBrowser) {
+		return true
+	}
+	for _, sub := range s.SubAgents {
+		if slices.Contains(sub.Toolsets, agent.ToolsetBrowser) {
+			return true
+		}
+	}
+	return false
+}
+
 type SubAgentSnapshot struct {
+	Browser         *agent.BrowserPolicy  `json:"browser,omitempty"`
 	Name            string                `json:"name"`
 	Description     string                `json:"description"`
 	AgentID         string                `json:"agentID"`

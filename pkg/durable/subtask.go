@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/memory"
 )
@@ -98,6 +101,9 @@ func (s *Store) spawnChild(
 		spec, err := childSpec(parent.Spec, req, state != nil)
 		if err != nil {
 			return err
+		}
+		if !s.browserEnabled && spec.UsesBrowser() {
+			return fmt.Errorf("%w: browser toolset is disabled", ErrInvalid)
 		}
 		snapshot, err := freezeContextMaterials(spec, nil, "", memory.SelectionOff, nil, nil)
 		if err != nil {
@@ -253,11 +259,15 @@ func childSpec(parent Spec, req ChildSpawnRequest, await bool) (Spec, error) {
 				Tools:           sub.Tools,
 				MCPServers:      sub.MCPServers,
 				Skills:          execution.CloneSkills(sub.Skills),
-				Toolsets:        sub.Toolsets,
+				Toolsets:        slices.Clone(sub.Toolsets),
+				Browser:         agent.CloneBrowserPolicy(sub.Browser),
 				MaxTurns:        sub.MaxTurns,
 				PricingFrozen:   sub.PricingFrozen,
 				PricingSnapshot: sub.PricingSnapshot,
 				Scope:           parent.Scope,
+			}
+			if slices.Contains(spec.Toolsets, agent.ToolsetBrowser) && !hasSandboxBinding(parent) {
+				return Spec{}, ErrInvalid
 			}
 			if len(spec.Toolsets) > 0 {
 				spec.Filesystem = cloneChildFilesystem(parent.Filesystem)
@@ -273,6 +283,11 @@ func childSpec(parent Spec, req ChildSpawnRequest, await bool) (Spec, error) {
 	if req.Instruction != "" {
 		parent.Query = "[Subtask Instructions]\n" + req.Instruction + "\n\n[Task]\n" + req.Query
 	}
+	if slices.Contains(parent.Toolsets, agent.ToolsetBrowser) && !hasSandboxBinding(parent) {
+		return Spec{}, ErrInvalid
+	}
+	parent.Browser = agent.CloneBrowserPolicy(parent.Browser)
+	parent.Toolsets = slices.Clone(parent.Toolsets)
 	parent.Filesystem = cloneChildFilesystem(parent.Filesystem)
 	parent.Skills = execution.CloneSkills(parent.Skills)
 	parent.History = nil
@@ -454,4 +469,8 @@ func cascadeCancelChildren(ctx context.Context, tx *gorm.DB, parent *table.Run) 
 		}
 	}
 	return nil
+}
+
+func hasSandboxBinding(spec Spec) bool {
+	return spec.Filesystem != nil && spec.Filesystem.Provider == "Sandbox"
 }

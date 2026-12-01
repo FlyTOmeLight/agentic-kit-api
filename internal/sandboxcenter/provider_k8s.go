@@ -12,10 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/browserproxy"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/browserpolicy"
 )
 
 // K8sConfig pins everything the provider touches. Context is required so the
@@ -26,6 +30,14 @@ type K8sConfig struct {
 
 	// GuardImage is the combined guard + patched execd image, digest-pinned.
 	GuardImage string
+
+	BrowserImage                   string
+	BrowserCPULimit                string
+	BrowserMemoryLimit             string
+	BrowserTmpSizeLimit            string
+	BrowserExternalProxyURL        string
+	BrowserExternalProxySecretName string
+	BrowserExternalProxySecretKey  string
 
 	// RuntimeClassName stays empty until the gVisor node pool exists (stage 4).
 	RuntimeClassName string
@@ -58,6 +70,11 @@ func (c K8sConfig) valid() error {
 	default:
 		return fmt.Errorf("%w: workspace access mode must be ReadWriteOnce or ReadWriteMany", ErrInvalidInput)
 	}
+	if err := browserproxy.ValidateUpstreamConfig(
+		c.BrowserExternalProxyURL, c.BrowserExternalProxySecretName, c.BrowserExternalProxySecretKey,
+	); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
 	return nil
 }
 
@@ -78,6 +95,15 @@ func NewProvider(cfg K8sConfig) (*Provider, error) {
 	}
 	if cfg.MemoryLimit == "" {
 		cfg.MemoryLimit = "256Mi"
+	}
+	if cfg.BrowserCPULimit == "" {
+		cfg.BrowserCPULimit = "2"
+	}
+	if cfg.BrowserMemoryLimit == "" {
+		cfg.BrowserMemoryLimit = "1Gi"
+	}
+	if cfg.BrowserTmpSizeLimit == "" {
+		cfg.BrowserTmpSizeLimit = "256Mi"
 	}
 	if cfg.PIDLimit == 0 {
 		cfg.PIDLimit = 128
@@ -241,6 +267,77 @@ func (p *Provider) podManifest(sb Sandbox, admission admissionRequest) map[strin
 		guard := spec["containers"].([]any)[0].(map[string]any)
 		guard["volumeMounts"].([]any)[1].(map[string]any)["subPath"] = "workspace"
 		spec["volumes"] = append(spec["volumes"].([]any), checkpointVolume(p.cfg.Checkpoints, "Directory"))
+	}
+	if sb.BrowserEnabled {
+		pod["metadata"].(map[string]any)["labels"].(map[string]any)["sandbox-center/browser"] = "true"
+		spec := pod["spec"].(map[string]any)
+		guard := spec["containers"].([]any)[0].(map[string]any)
+		guard["image"] = sb.RuntimeImage
+		// Root Guard publishes screenshots in the protected workspace mount.
+		guard["securityContext"].(map[string]any)["capabilities"].(map[string]any)["add"] = []string{
+			"SETUID",
+			"SETGID",
+			"DAC_OVERRIDE",
+			"CHOWN",
+		}
+		guard["resources"] = map[string]any{
+			"limits": map[string]any{"cpu": p.cfg.BrowserCPULimit, "memory": p.cfg.BrowserMemoryLimit},
+		}
+		env := append(guard["env"].([]any), map[string]any{"name": "SANDBOX_BROWSER_ENABLED", "value": "true"})
+		if p.cfg.BrowserExternalProxyURL != "" {
+			env = append(
+				env,
+				map[string]any{
+					"name":  "SANDBOX_BROWSER_EXTERNAL_PROXY",
+					"value": p.cfg.BrowserExternalProxyURL,
+				},
+			)
+		}
+		if p.cfg.BrowserExternalProxySecretName != "" {
+			key := p.cfg.BrowserExternalProxySecretKey
+			if key == "" {
+				key = "proxy-auth"
+			}
+			env = append(env, map[string]any{
+				"name": "SANDBOX_BROWSER_EXTERNAL_PROXY_AUTH",
+				"valueFrom": map[string]any{
+					"secretKeyRef": map[string]string{
+						"name": p.cfg.BrowserExternalProxySecretName,
+						"key":  key,
+					},
+				},
+			})
+		}
+		guard["env"] = env
+		spec["volumes"].([]any)[2].(map[string]any)["emptyDir"] = map[string]any{
+			"sizeLimit": p.cfg.BrowserTmpSizeLimit,
+			"medium":    "Memory",
+		}
+		initializers := spec["initContainers"].([]any)
+		prepare := initializers[len(initializers)-1].(map[string]any)
+		prepare["volumeMounts"] = append(
+			prepare["volumeMounts"].([]any),
+			map[string]any{"name": "tmp", "mountPath": "/tmp"},
+		)
+		prepareCaps := prepare["securityContext"].(map[string]any)["capabilities"].(map[string]any)
+		prepareCaps["add"] = append(prepareCaps["add"].([]string), "DAC_OVERRIDE")
+		prepare["command"].([]string)[2] += " && chmod 1777 /tmp"
+		screenshotDir := browserpolicy.ScreenshotDir
+		screenshotSubPath := path.Base(browserpolicy.ScreenshotDir)
+		if sb.ResumeCheckpoint != "" {
+			screenshotSubPath = path.Join("workspace", screenshotSubPath)
+			screenshotDir = path.Join("/volume", screenshotSubPath)
+			prepare["volumeMounts"] = append(prepare["volumeMounts"].([]any), map[string]any{
+				"name": "workspace", "mountPath": "/volume",
+			})
+		}
+		prepare["command"].([]string)[2] += fmt.Sprintf(
+			` && shot_dir=%s && test ! -L "$shot_dir" && mkdir -p "$shot_dir" && chown 0:65534 "$shot_dir" && chmod 0750 "$shot_dir"`,
+			screenshotDir,
+		)
+		guard["volumeMounts"] = append(guard["volumeMounts"].([]any), map[string]any{
+			"name": "workspace", "mountPath": browserpolicy.ScreenshotDir, "subPath": screenshotSubPath,
+		})
 	}
 	return pod
 }
@@ -484,15 +581,29 @@ func (p *Provider) PodExists(ctx context.Context, sb Sandbox) (bool, error) {
 // guardCall runs the guard client inside the pod: the only control-plane
 // channel to the root-only unix socket without adding a TCP listener.
 func (p *Provider) guardCall(ctx context.Context, sb Sandbox, path string, payload any) ([]byte, int, error) {
+	return p.guardCallWithTimeout(ctx, sb, path, payload, 60)
+}
+
+func (p *Provider) guardCallWithTimeout(
+	ctx context.Context,
+	sb Sandbox,
+	path string,
+	payload any,
+	seconds int,
+) ([]byte, int, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, 0, err
 	}
-	base := []string{"--context", p.cfg.Context, "-n", p.cfg.Namespace, "--request-timeout=60s"}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+	defer cancel()
+	timeout := strconv.Itoa(seconds)
+	base := []string{"--context", p.cfg.Context, "-n", p.cfg.Namespace, "--request-timeout=" + timeout + "s"}
 	cmd := exec.CommandContext(
 		ctx,
 		"kubectl",
-		append(base, "exec", "sandbox-"+sb.ID, "--", "/guard", "call", path, string(body))...)
+		append(base, "exec", "-i", "sandbox-"+sb.ID, "--", "/guard", "call", "--timeout", timeout, path)...)
+	cmd.Stdin = bytes.NewReader(body)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/browserpolicy"
 )
 
 const integrationBaseImage = "opensandbox/server@sha256:bcd5f264101262cebfa7e1ff9cd0424403e42f31a6596e4364cf90d8cb5c936b"
@@ -109,6 +111,23 @@ func newFixtureRaw(t *testing.T, image string, seconds int, env ...string) fixtu
 	stateCreated = true
 	mustDocker(t, "volume", "create", f.work)
 	workCreated = true
+	memory, tmpSize := "256m", "16m"
+	var browserCaps, browserMount []string
+	prepare := "chmod 700 /state; chown 65534:65534 /workspace"
+	for _, item := range env {
+		if item == "SANDBOX_BROWSER_ENABLED=true" {
+			memory, tmpSize = "1g", "256m"
+			browserCaps = []string{"--cap-add", "DAC_OVERRIDE", "--cap-add", "CHOWN"}
+			browserMount = []string{
+				"--mount",
+				"type=volume,src=" + f.work + ",dst=" + browserpolicy.ScreenshotDir + ",volume-subpath=.browser-screenshots",
+			}
+			prepare = "mkdir -p /workspace/.browser-screenshots; " +
+				"chmod 0750 /workspace/.browser-screenshots; chown 0:65534 /workspace/.browser-screenshots; " +
+				prepare
+			break
+		}
+	}
 	helper(
 		t,
 		image,
@@ -123,7 +142,7 @@ func newFixtureRaw(t *testing.T, image string, seconds int, env ...string) fixtu
 			f.work + ":/workspace",
 		},
 		"-ec",
-		"chmod 700 /state; chown 65534:65534 /workspace",
+		prepare,
 	)
 	args := []string{
 		"create",
@@ -143,16 +162,19 @@ func newFixtureRaw(t *testing.T, image string, seconds int, env ...string) fixtu
 		"--cpus",
 		"1",
 		"--memory",
-		"256m",
+		memory,
 		"--pids-limit",
 		"128",
 		"--tmpfs",
-		"/tmp:rw,nosuid,nodev,noexec,size=16m",
+		"/tmp:rw,nosuid,nodev,noexec,mode=1777,size=" + tmpSize,
 	}
+	args = append(args, browserCaps...)
 	for _, item := range env {
 		args = append(args, "-e", item)
 	}
-	args = append(args, "-v", f.state+":/state", "-v", f.work+":/workspace", image, "serve", strconv.Itoa(seconds))
+	args = append(args, "-v", f.state+":/state", "-v", f.work+":/workspace")
+	args = append(args, browserMount...)
+	args = append(args, image, "serve", strconv.Itoa(seconds))
 	mustDocker(t, args...)
 	containerCreated = true
 	mustDocker(t, "start", name)
@@ -341,6 +363,40 @@ func TestGuardExecdIntegration(t *testing.T) {
 	mustDocker(t, "build", "--network", "none", "--pull=false", "-q", "-t", image, build)
 	imageCreated = true
 	t.Logf("image=%s", mustDocker(t, "image", "inspect", image, "--format", "{{.Id}}"))
+
+	t.Run("stop_interrupts_running_command", func(t *testing.T) {
+		f := newFixtureRaw(t, image, 30, "SANDBOX_POD_UID=pod-1")
+		f.admitDefault(t)
+		commandCtx, cancelCommand := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancelCommand()
+		command := exec.CommandContext(commandCtx, "docker", "exec", f.name, "/guard", "call", "/command",
+			`{"operationId":"running","script":"touch /workspace/running; sleep 8"}`)
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = command.Wait() }()
+		await(t, "long command started", 4*time.Second, func() bool {
+			_, err := docker("exec", f.name, "test", "-f", "/workspace/running")
+			return err == nil
+		})
+
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		stop, stopErr := exec.CommandContext(ctx, "docker", "exec", f.name, "/guard", "call", "/stop",
+			`{"podUid":"pod-1"}`).CombinedOutput()
+		out, err := exec.CommandContext(ctx, "docker", "wait", f.name).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != "0" || time.Since(start) >= 2*time.Second {
+			t.Fatalf(
+				"container did not exit within 2s: stop=%q (%v), wait=%q (%v)",
+				stop,
+				stopErr,
+				out,
+				err,
+			)
+		}
+		t.Logf("container exited in %s with a sleep 8 command in flight", time.Since(start))
+	})
 
 	t.Run("protected_control_and_identity", func(t *testing.T) {
 		f := newFixture(t, image, 30)

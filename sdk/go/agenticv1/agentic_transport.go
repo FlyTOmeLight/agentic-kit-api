@@ -41,9 +41,9 @@ func newTransport(endpoint, token string, hc *http.Client) (*transport, error) {
 		client.Client.Client().Jar = hc.Jar
 		if hc.Timeout > 0 {
 			timeout = hc.Timeout
-			client.SetTimeout(timeout)
 		}
 	}
+	client.Client.Client().Timeout = 0
 	client.SetRedirectPolicy(resty.RedirectNoPolicy()).SetHeader("Accept", "application/json").SetRetryCount(0)
 	return &transport{client: client, timeout: timeout}, nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/browserpolicy"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/contextbuilder"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/memory"
@@ -122,6 +123,11 @@ func PrepareApplicationSubmission(
 			attachments...)
 		spec.PricingSnapshot = facts.PricingSnapshot
 		spec.Skills = execution.CloneSkills(facts.Skills)
+		spec.SubAgents = execution.CloneSubAgents(facts.SubAgents)
+		if spec.UsesBrowser() && (spec.Filesystem == nil || spec.Filesystem.Provider != "Sandbox" ||
+			!browserpolicy.ValidWorkspace(spec.Filesystem.Workspace)) {
+			return execution.PreparedSubmission{}, ErrInvalid
+		}
 		needsFilesystem := len(spec.Toolsets) > 0 || anySubAgentHasToolsets(facts.SubAgents)
 		if needsFilesystem {
 			if spec.Filesystem == nil || spec.Filesystem.Validate() != nil ||
@@ -148,7 +154,6 @@ func PrepareApplicationSubmission(
 		} else if spec.Filesystem != nil {
 			return execution.PreparedSubmission{}, ErrInvalid
 		}
-		spec.SubAgents = execution.CloneSubAgents(facts.SubAgents)
 		if err := precheckSubAgentSkillBudgets(spec.SubAgents); err != nil {
 			return execution.PreparedSubmission{}, err
 		}

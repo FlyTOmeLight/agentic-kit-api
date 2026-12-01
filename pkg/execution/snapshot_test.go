@@ -35,3 +35,16 @@ func TestCompileRunSpecFreezesMCPServers(t *testing.T) {
 		t.Fatalf("MCPServers = %+v, want %+v", spec.MCPServers, want)
 	}
 }
+
+func TestCompileRunSpecClonesBrowserPolicy(t *testing.T) {
+	cfg := agent.AgentConfig{Toolsets: []string{agent.ToolsetBrowser}, Browser: &agent.BrowserPolicy{
+		AllowedDomains: []string{"example.test"}, BlockedDomains: []string{"blocked.test"},
+	}}
+	spec := CompileRunSpec(cfg, "agent", 1, "query", nil, nil)
+	cfg.Toolsets[0] = agent.ToolsetFilesystem
+	cfg.Browser.AllowedDomains[0], cfg.Browser.BlockedDomains[0] = "changed.test", "changed.test"
+	if !spec.UsesBrowser() || spec.Browser.AllowedDomains[0] != "example.test" ||
+		spec.Browser.BlockedDomains[0] != "blocked.test" {
+		t.Fatalf("browser policy was not frozen: %+v", spec.Browser)
+	}
+}

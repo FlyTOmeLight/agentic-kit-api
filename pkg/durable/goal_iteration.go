@@ -98,6 +98,8 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 		reason = "goal token budget exhausted"
 	case goal.Budget.MaxCostUSD > 0 && goal.CostUSD >= goal.Budget.MaxCostUSD:
 		reason = "goal cost budget exhausted"
+	case !s.browserEnabled && spec.UsesBrowser():
+		reason = "browser toolset is disabled"
 	}
 	if reason == "" && len(spec.Toolsets) > 0 && spec.Filesystem != nil {
 		filesystem := *spec.Filesystem

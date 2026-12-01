@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,12 +27,25 @@ type Service struct {
 	recaller         durable.MemoryRecaller
 	pricing          execpkg.PricingCatalog
 	projectReadCheck access.ProjectReadCheck
+	browserEnabled   bool
 
 	collections sync.Map // agentID → artifact collection ID
 }
 
 func NewService(store *durable.Store, artifact client.ArtifactStore) *Service {
 	return &Service{store: store, artifact: artifact}
+}
+
+func (s *Service) WithBrowserEnabled(enabled bool) *Service {
+	s.browserEnabled = enabled
+	return s
+}
+
+func (s *Service) validateBrowserGate(config agent.AgentConfig) error {
+	if !s.browserEnabled && (config.Browser != nil || slices.Contains(config.Toolsets, agent.ToolsetBrowser)) {
+		return agent.ErrInvalid
+	}
+	return nil
 }
 
 func (s *Service) WithPricing(catalog execpkg.PricingCatalog) *Service {
@@ -136,6 +150,9 @@ func (s *Service) prepareChat(
 	if err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
+	if err := s.validateBrowserGate(config); err != nil {
+		return ctx, execpkg.SubmitCommand{}, nil, nil, err
+	}
 	cmd := execpkg.SubmitCommand{
 		Owner:        owner,
 		RequestKey:   key,
@@ -234,6 +251,9 @@ func (s *Service) SubmitApplication(
 	if err != nil {
 		return nil, false, err
 	}
+	if err := s.validateBrowserGate(config); err != nil {
+		return nil, false, err
+	}
 	cmd := execpkg.SubmitCommand{
 		Owner:         owner,
 		RequestKey:    key,
@@ -313,6 +333,9 @@ func (s *Service) freezeSubAgents(
 		if err = agent.ValidateAgentConfig(config); err != nil {
 			return nil, agent.ErrInvalid
 		}
+		if err = s.validateBrowserGate(config); err != nil {
+			return nil, err
+		}
 		pricing, err := s.pricing.Freeze(config.Model)
 		if err != nil {
 			return nil, err
@@ -342,6 +365,7 @@ func (s *Service) freezeSubAgents(
 			PricingFrozen:   spec.PricingFrozen,
 			PricingSnapshot: pricing,
 			Toolsets:        spec.Toolsets,
+			Browser:         spec.Browser,
 			SystemPrompt:    spec.SystemPrompt,
 			Model:           spec.Model,
 			Tools:           spec.Tools,
@@ -452,6 +476,9 @@ func (s *Service) replay(ctx context.Context, owner, key, hash string) (*execpkg
 	}
 	if row.RequestHash != hash {
 		return nil, durable.ErrConflict
+	}
+	if !s.browserEnabled && execpkg.Spec(row.Spec).UsesBrowser() {
+		return nil, agent.ErrInvalid
 	}
 	return durable.RunFromRow(row), nil
 }

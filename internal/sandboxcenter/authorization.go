@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,11 +17,14 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 )
 
 // RunAuthorization is the database-clock verdict for one run claim.
 type RunAuthorization struct {
+	Toolsets    []string
+	Browser     *agent.BrowserPolicy
 	TenantID    string
 	ProjectID   string
 	SessionID   string
@@ -62,6 +66,8 @@ func authorizeRun(
 		ParentRunID string
 		GoalID      string
 		Filesystem  string
+		Toolsets    string
+		Browser     string
 		OwnerID     string    `gorm:"column:owner_id"`
 		WorkerID    string    `gorm:"column:worker_id"`
 		Epoch       int64     `gorm:"column:epoch"`
@@ -73,6 +79,8 @@ func authorizeRun(
 	err := db.WithContext(ctx).Raw(
 		`SELECT id, owner_id, worker_id, epoch, status, tenant_id, project_id, session_id, parent_run_id, goal_id,
                 COALESCE(spec->'filesystem', 'null'::jsonb)::text AS filesystem,
+                COALESCE(spec->'toolsets', 'null'::jsonb)::text AS toolsets,
+                COALESCE(spec->'browser', 'null'::jsonb)::text AS browser,
 		        (lease_until IS NOT NULL AND lease_until > clock_timestamp() AND deadline > clock_timestamp()) AS unexpired,
 		        clock_timestamp() AS checked_at,
 		        LEAST(lease_until, deadline) AS expires_at
@@ -109,7 +117,14 @@ func authorizeRun(
 	if err := json.Unmarshal([]byte(row.Filesystem), &filesystem); err != nil {
 		return nil, fmt.Errorf("%w: invalid frozen filesystem", ErrConflict)
 	}
+	var toolsets []string
+	var browser *agent.BrowserPolicy
+	if json.Unmarshal([]byte(row.Toolsets), &toolsets) != nil ||
+		json.Unmarshal([]byte(row.Browser), &browser) != nil {
+		return nil, fmt.Errorf("%w: invalid frozen browser capability", ErrConflict)
+	}
 	return &RunAuthorization{
+		Toolsets: toolsets, Browser: browser,
 		TenantID: row.TenantID, ProjectID: row.ProjectID, SessionID: row.SessionID,
 		ParentRunID: row.ParentRunID, GoalID: row.GoalID, Filesystem: filesystem,
 		RunID:     row.ID,
@@ -143,8 +158,17 @@ func authorizeOperation(
 		return nil, err
 	}
 	if requestKey != "eval-"+lease.SandboxID && requestKey != "eval-"+lease.ID {
-		_, err = authorizeRun(ctx, db, "", lease.HolderRunID, lease.WorkerID, lease.HolderRunEpoch)
-		return &lease, err
+		auth, err := authorizeRun(ctx, db, "", lease.HolderRunID, lease.WorkerID, lease.HolderRunEpoch)
+		if err != nil {
+			return nil, err
+		}
+		if kind == "command" && !slices.Contains(auth.Toolsets, agent.ToolsetFilesystem) {
+			return nil, ErrForbidden
+		}
+		if strings.HasPrefix(kind, "browser:") && !slices.Contains(auth.Toolsets, agent.ToolsetBrowser) {
+			return nil, ErrForbidden
+		}
+		return &lease, nil
 	}
 	if kind != "command" || lease.HolderRunEpoch <= 0 || lease.WorkerID == "" {
 		return nil, ErrLeaseClosed

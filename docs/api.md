@@ -148,10 +148,11 @@ server-go HTTPHost 提供无需鉴权的 `GET /ping`（200，正文 `pong`）、
 
 | 方法和路径 | 用途 | 请求 |
 | --- | --- | --- |
-| POST /v1/sandboxes | 申请沙箱，返回 sandbox 与本次申请的 lease | tenantId、ownerId、requestKey、profileId、workerId、runId、runEpoch。可选 projectId、sessionId、ttlSeconds、requiredSave、restoreFromSandboxId、reuseSession、idleTTLSeconds |
+| POST /v1/sandboxes | 申请沙箱，返回 sandbox 与本次申请的 lease | tenantId、ownerId、requestKey、profileId、workerId、runId、runEpoch。可选 projectId、sessionId、ttlSeconds、requiredSave、restoreFromSandboxId、reuseSession、idleTTLSeconds、browserEnabled |
 | GET /v1/sandboxes/{id} | 查询沙箱与当前 lease | 无 |
 | POST /v1/sandboxes/{id}/renew | 续租 | revision、requestKey、可选 ttlSeconds。可复用沙箱须提交 leaseId、generation |
 | POST /v1/sandboxes/{id}/operations | 执行命令并写回执 | requestKey、script。可复用沙箱须提交 leaseId、generation。验收派发另需 evaluationWorkerId、evaluationEpoch |
+| POST /v1/sandboxes/{id}/browser | 执行受限浏览器动作并写结构化回执 | requestKey、leaseId、generation、action、params、timeoutSeconds |
 | GET /v1/sandboxes/{id}/operations/{opID} | 重查指定沙箱的操作回执 | 无。回执归属与路径不符时返回 404 |
 | POST /v1/sandboxes/{id}/release | 交还当前租约，按选项停放或走回收 | 可复用沙箱须提交 leaseId、generation。热交还额外提交 idleTTLSeconds、runId、runEpoch、workerId，验收窗口内按需提交 evaluationWorkerId、evaluationEpoch。forceDestroy 选择回收 |
 | DELETE /v1/sandboxes/{id} | 关闭准入并回收，必要保存完成后销毁 | 可复用沙箱须通过 query 提交 leaseId、generation。单次沙箱沿用无参请求 |
@@ -177,6 +178,37 @@ server-go HTTPHost 提供无需鉴权的 `GET /ping`（200，正文 `pong`）、
 Completed Run 的原沙箱可为 command 验收继续续租。完成事务为满足条件的活跃 Goal 与环境保存 `evaluation_worker_id` 和 `evaluation_deadline`，窗口最长为数据库时间起算 10 分钟，且不超过 Run deadline。原沙箱租约继续匹配该 Worker；Goal 仍为 Active 且指向该 Run，环境、沙箱、租约的 epoch/generation/owner 绑定一致，尚无 Evaluation 回执，当前沙箱租约和验收窗口均未过期。续租期限取请求 TTL、验收窗口、Run deadline 与已配置 Goal 总时长预算的最早值，运行时还可进一步缩短期限。过期或已关闭租约不能复活。
 
 当前验收执行者由独立的 `evaluation_claim_worker_id`、`evaluation_epoch`、`evaluation_lease_until` 表示，可与原沙箱 Worker 不同。验收派发使用 `eval-<leaseID>` 请求键，兼容旧 `eval-<sandboxID>`。单次和可复用沙箱均在同一租约内将两种键映射到同一个操作回执。命令须匹配 Goal 配置，并提交匹配有效 claim 的 `evaluationWorkerId`、`evaluationEpoch`，派发前再次检查。普通命令仍要求有效 Running claim。操作创建后，响应通过 `X-Sandbox-Operation-ID` 返回操作 ID，包含后续失败响应。SDK 保留该 ID 供查询。网络响应丢失且没有 ID 时，同参重放原请求以获取去重回执。
+
+### 受限浏览器
+
+`toolsets` 可声明 `browser` 和 `filesystem`。`browser` 占 9 个工具槽位，静态工具名保留 `browser_` 前缀。`AgentConfig.browser` 仅与 `browser` toolset 一起使用。Run 冻结主 Agent 和各子 Agent 的策略。任一 Agent 使用浏览器都要求受信任应用执行绑定 Sandbox 工作区。Chat 拒绝带 toolset 的配置。`filesystem` 单独授权普通命令执行，Goal 的验收命令仍按独立 claim 和冻结命令授权。
+
+| `browser` 策略字段 | 默认与边界 |
+| --- | --- |
+| `allowedDomains` | 空列表允许通过网络基线的公网域。非空时仅允许精确域名或 `*.example.com` 匹配的一层子域 |
+| `blockedDomains` | 优先于允许列表。两份列表各最多 100 条 |
+| `allowHTTP` | `false`，默认只允许 HTTPS。HTTP 和 HTTPS 分别限 80、443 |
+| `maxTimeoutSec` | 默认 30 秒，范围 1–120 秒 |
+| `maxTabs` | 默认 5，范围 1–10 |
+| `maxSnapshotBytes` | 默认 16384，范围 1024–32768，按 UTF-8 字节截断 |
+
+申请浏览器沙箱时提交 `browserEnabled: true`。Center 从当前 Run 的冻结契约检查 `browser` 权限，选择并返回 `runtimeImage`。热复用要求浏览器能力及其镜像匹配。需要跨换代和镜像变更保留工作区时，应在会话策略中启用 `requiredSave`，能力不匹配时 Center 走回收与检查点恢复流程。浏览器会话跟随租约代际，标签页和元素引用不进入检查点。
+
+`POST /v1/sandboxes/{id}/browser` 在单次和可复用沙箱上都要求当前 `leaseId` 和 `generation`。`params` 为 JSON 对象。`timeoutSeconds` 省略或为 0 时使用冻结策略上限，其他值裁剪到 1 至该上限。Center 将冻结策略和工作区传给 Guard。
+
+| `action` | `params` |
+| --- | --- |
+| `navigate` | `url` |
+| `snapshot` | 空对象。`result.text` 给出 `ref`，`result.truncated` 标记截断 |
+| `click` | `ref`、`browserSessionId` |
+| `type` | `ref`、`browserSessionId`、`text` |
+| `press_key` | `key`。指定 `ref` 时须同时提交 `browserSessionId` |
+| `select` | `ref`、`browserSessionId`、`value` |
+| `scroll` | 可选 `x`、`y`，像素增量 |
+| `tabs` | `command` 为 `list`、`new`、`switch` 或 `close`。`new` 可指定 `url`，切换和关闭使用 `index` |
+| `screenshot` | 空对象。`artifact.path` 固定在 `/workspace/.browser-screenshots/`，`relativePath` 从 `/workspace` 起算，`sizeBytes` 和 `sha256` 对应该文件。绑定子目录且成功写入展示副本时，另返回 `displayPath` |
+
+响应包含 `operation`、`browserSessionId` 及动作结果。过期元素引用返回 `correctable: true` 和 `sideEffect: false`。派发结果未知返回 502 和 `X-Sandbox-Operation-ID`，使用该 ID 查询操作。已完成的 `operation.output` 是可解码的浏览器回执 JSON。对同一租约使用原 `requestKey` 重试可重查原结果。部署和回滚流程见[浏览器开闸](sandbox-center/browser-rollout.md)。
 
 执行输出保存 guard/execd 的原始事件流，未解析为结构化结果。沙箱路由使用 Forge 服务认证和 `Sandbox.AllowedServices` 白名单；申请的 `tenantId`/`ownerId` 仍由可信调用方在请求体提供，不从 Forge 用户 scope 推导。
 

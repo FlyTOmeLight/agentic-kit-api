@@ -57,6 +57,7 @@ func RegisterStoreRoutes(v1 *core.RouterGroup, store *Store) {
 	g.GET("/:id", h.get)
 	g.POST("/:id/renew", h.renew)
 	g.POST("/:id/operations", h.exec)
+	g.POST("/:id/browser", h.browser)
 	g.GET("/:id/operations/:opID", h.getOperation)
 	g.DELETE("/:id", h.release)
 	g.POST("/:id/release", h.release)
@@ -68,6 +69,7 @@ func (h *Controller) RegisterRoutes(v1 *core.RouterGroup) {
 	g.GET("/:id", h.get)
 	g.POST("/:id/renew", h.renew)
 	g.POST("/:id/operations", h.exec)
+	g.POST("/:id/browser", h.browser)
 	g.GET("/:id/operations/:opID", h.getOperation)
 	g.DELETE("/:id", h.release)
 	g.POST("/:id/release", h.release)
@@ -75,6 +77,8 @@ func (h *Controller) RegisterRoutes(v1 *core.RouterGroup) {
 
 func respondErr(c *core.Context, err error) {
 	switch {
+	case errors.Is(err, ErrForbidden):
+		serrors.Abort(c, http.StatusForbidden, "Forbidden", err.Error())
 	case errors.Is(err, ErrInvalidInput):
 		serrors.Abort(c, 400, "InvalidParameter", err.Error())
 	case errors.Is(err, ErrNotFound):
@@ -97,6 +101,7 @@ func respondErr(c *core.Context, err error) {
 }
 
 type acquireRequest struct {
+	BrowserEnabled       bool   `json:"browserEnabled,omitempty"`
 	ProjectID            string `json:"projectId,omitempty"`
 	SessionID            string `json:"sessionId,omitempty"`
 	ReuseSession         bool   `json:"reuseSession,omitempty"`
@@ -142,6 +147,17 @@ func (h *Controller) acquire(c *core.Context) {
 	}
 	input := req.input()
 	input.maxLifetime = h.service.provider.cfg.MaxLifetime
+	if input.BrowserEnabled {
+		if !h.service.store.browserEnabled {
+			respondErr(c, ErrForbidden)
+			return
+		}
+		input.RuntimeImage = h.service.provider.cfg.BrowserImage
+		if input.RuntimeImage == "" {
+			respondErr(c, ErrNotReady)
+			return
+		}
+	}
 	sb, lease, err := h.service.store.Acquire(ctx, input)
 	if err != nil {
 		respondErr(c, err)
@@ -182,7 +198,8 @@ func (req acquireRequest) input() AcquireInput {
 		req.TTLSeconds = 3600
 	}
 	return AcquireInput{
-		ProjectID: req.ProjectID, SessionID: req.SessionID,
+		BrowserEnabled: req.BrowserEnabled,
+		ProjectID:      req.ProjectID, SessionID: req.SessionID,
 		ReuseSession: req.ReuseSession, IdleTTLSeconds: req.IdleTTLSeconds,
 		TenantID:             req.TenantID,
 		OwnerID:              req.OwnerID,
@@ -643,6 +660,14 @@ func (h *storeController) acquire(c *core.Context) {
 	var req acquireRequest
 	if err := binder.Bind(c, &req).All().Error(); err != nil {
 		serrors.AbortWithError(c, err)
+		return
+	}
+	if req.BrowserEnabled {
+		err := ErrNotReady
+		if !h.store.browserEnabled {
+			err = ErrForbidden
+		}
+		respondErr(c, err)
 		return
 	}
 	sb, lease, err := h.store.Acquire(c.Request.Context(), req.input())

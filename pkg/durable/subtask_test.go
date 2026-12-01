@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,5 +251,83 @@ func TestSubtaskTerminalChildResolvesParent(t *testing.T) {
 	}
 	if errors.Is(err, ErrNotFound) {
 		t.Fatal("unexpected ErrNotFound")
+	}
+}
+
+func TestChildSpecBrowserPolicyAndBinding(t *testing.T) {
+	for _, sub := range []string{"", "research"} {
+		parent := Spec{
+			Toolsets: []string{ToolsetBrowser}, SelfDelegate: true,
+			Browser: &BrowserPolicy{AllowedDomains: []string{"parent.test"}},
+			SubAgents: []SubAgentSnapshot{{
+				Name: "research", Toolsets: []string{ToolsetBrowser},
+				Browser: &BrowserPolicy{AllowedDomains: []string{"research.test"}},
+			}},
+		}
+		req := ChildSpawnRequest{SubAgent: sub, Query: "browse"}
+		if _, err := childSpec(parent, req, true); err != ErrInvalid {
+			t.Fatalf("child %q without binding: %v", sub, err)
+		}
+		parent.Filesystem = &FilesystemBinding{Provider: "AIO"}
+		if _, err := childSpec(parent, req, true); err != ErrInvalid {
+			t.Fatalf("child %q on AIO: %v", sub, err)
+		}
+		parent.Filesystem.Provider = "Sandbox"
+		child, err := childSpec(parent, req, true)
+		want := "parent.test"
+		if sub != "" {
+			want = "research.test"
+		}
+		parent.Browser.AllowedDomains[0], parent.SubAgents[0].Browser.AllowedDomains[0] = "changed.test", "changed.test"
+		if err != nil || child.Browser == nil || child.Browser.AllowedDomains[0] != want ||
+			child.Filesystem.Provider != "Sandbox" {
+			t.Fatalf("child %q did not freeze browser policy: %+v, %v", sub, child, err)
+		}
+	}
+}
+
+func TestBrowserChildDispatchFollowsFeatureGate(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	parent := createRun(t, s)
+	frozen := fmt.Sprintf(`{"filesystem":{"provider":"Sandbox","workspace":"/workspace"},
+		"subAgents":[{"name":"research","agentID":%q,"toolsets":["browser"],"browser":{"allowedDomains":["research.test"]}}]}`, parent.AgentID)
+	if err := s.DB().
+		Exec(`UPDATE durable_run SET spec = spec || ?::jsonb WHERE id = ?`, frozen, parent.ID).
+		Error; err != nil {
+		t.Fatal(err)
+	}
+	running := claim(t, s, "worker")
+	req := ChildSpawnRequest{StepID: "spawn-browser", SubAgent: "research", Query: "browse", TTL: time.Minute}
+	if _, err := s.BeginStep(
+		ctx,
+		running.Lease(),
+		StepIntent{ID: req.StepID, Input: req.Query, Policy: Idempotent},
+	); err != nil {
+		t.Fatal(err)
+	}
+	spawn := func() (*Run, error) {
+		return s.SpawnChildAndAwait(ctx, running.Lease(), req, json.RawMessage(`{}`), "await child")
+	}
+	if child, err := spawn(); child != nil || !errors.Is(err, ErrInvalid) ||
+		!strings.Contains(err.Error(), "browser toolset is disabled") {
+		t.Fatalf("disabled dispatch: %+v (%v)", child, err)
+	}
+	got, err := s.Get(ctx, "owner", parent.ID)
+	if err != nil || got.Status != Running {
+		t.Fatalf("parent suspended after rejected dispatch: %+v (%v)", got, err)
+	}
+	var children int64
+	if err := s.DB().
+		Model(&table.Run{}).
+		Where("parent_run_id = ?", parent.ID).
+		Count(&children).
+		Error; err != nil ||
+		children != 0 {
+		t.Fatalf("rejected dispatch created %d children (%v)", children, err)
+	}
+	s.WithBrowserEnabled(true)
+	if child, err := spawn(); err != nil || child.Status != Queued || !child.Spec.UsesBrowser() {
+		t.Fatalf("enabled dispatch: %+v (%v)", child, err)
 	}
 }

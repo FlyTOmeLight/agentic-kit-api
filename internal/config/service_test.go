@@ -438,3 +438,48 @@ func TestArtifactConfigurationDefaultsAndEnv(t *testing.T) {
 		t.Fatalf("environment Artifact = %+v, want %+v", cfg.Artifact, want)
 	}
 }
+
+func TestBrowserConfigDefaultsAndValidation(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "[DB]\nDriver = \"PostgreSQL\"\nDSN = \"postgres://localhost/test\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Browser.Enabled || cfg.Sandbox.BrowserCPULimit != "" || cfg.Sandbox.BrowserMemoryLimit != "" ||
+		cfg.Sandbox.BrowserTmpSizeLimit != "" {
+		t.Fatalf("unexpected browser defaults: %+v %+v", cfg.Browser, cfg.Sandbox)
+	}
+	cfg.Browser.Enabled, cfg.Sandbox.K8sContext = true, "kubernetes"
+	if err := cfg.ValidateBrowser(); err == nil || !strings.Contains(err.Error(), "BrowserImage") {
+		t.Fatalf("missing browser image: %v", err)
+	}
+	cfg.Sandbox.BrowserImage = "registry.test/browser:v1"
+	cfg.Sandbox.BrowserExternalProxyURL = "socks://proxy.test"
+	if err := cfg.ValidateBrowser(); err == nil {
+		t.Fatal("invalid external proxy accepted")
+	}
+	cfg.Sandbox.BrowserExternalProxyURL = "https://proxy.test:8443"
+	if err := cfg.ValidateBrowser(); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, url, secret, key string
+		valid                  bool
+	}{
+		{name: "userinfo", url: "https://user:test-password@proxy.test:8443"},
+		{name: "key without Secret", url: "https://proxy.test:8443", key: "credentials"},
+		{name: "Secret without URL", secret: "browser-proxy"},
+		{name: "Secret with default key", url: "https://proxy.test:8443", secret: "browser-proxy", valid: true},
+		{name: "Secret with explicit key", url: "https://proxy.test:8443", secret: "browser-proxy", key: "credentials", valid: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg.Sandbox.BrowserExternalProxyURL = test.url
+			cfg.Sandbox.BrowserExternalProxySecretName = test.secret
+			cfg.Sandbox.BrowserExternalProxySecretKey = test.key
+			err := cfg.ValidateBrowser()
+			if (err == nil) != test.valid ||
+				(err != nil && strings.Contains(err.Error(), "test-password")) {
+				t.Fatalf("ValidateBrowser: %v", err)
+			}
+		})
+	}
+}

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	sdk "github.com/FlyTOmeLight/agentic-kit-api/sdk/go/agenticv1"
 )
@@ -169,5 +171,89 @@ func TestSandboxClientRequiredSave(t *testing.T) {
 	if sandbox.Status != sdk.SandboxStatusSaveBlocked || sandbox.StoppedAt == nil ||
 		sandbox.WorkspaceUID != "pvc-original" || sandbox.Version != 4 {
 		t.Fatalf("release lost save protection state: %+v", sandbox)
+	}
+}
+
+func TestSandboxBrowserActionOverridesShortHTTPClientTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req sdk.BrowserActionRequest
+		if err := json.NewDecoder(r.Body).
+			Decode(&req); err != nil || req.TimeoutSeconds != 120 ||
+			req.Action != "tabs" {
+			t.Errorf("browser request: %+v %v", req, err)
+		}
+		time.Sleep(80 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		if req.RequestKey == "unknown" {
+			w.Header().Set("X-Sandbox-Operation-ID", "op-unknown")
+			w.WriteHeader(http.StatusBadGateway)
+			io.WriteString(w, `{"message":"outcome unknown"}`)
+			return
+		}
+		io.WriteString(
+			w,
+			`{"operation":{"id":"op-ok","status":"Succeeded"},"browserSessionId":"browser-1","result":{"tabs":[]}}`,
+		)
+	}))
+	defer server.Close()
+	client, err := sdk.NewClient(server.URL, "test-token", &http.Client{Timeout: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	req := &sdk.BrowserActionRequest{
+		ID:             "sb",
+		LeaseID:        "lease",
+		Generation:     1,
+		RequestKey:     "success",
+		Action:         "tabs",
+		TimeoutSeconds: 120,
+	}
+	result, err := client.Sandboxes.BrowserAction(context.Background(), req)
+	if err != nil || result.OperationID != "op-ok" || result.Status != sdk.SandboxOpSucceeded ||
+		result.BrowserSessionID != "browser-1" {
+		t.Fatalf("browser reply: %+v %v", result, err)
+	}
+	req.RequestKey = "unknown"
+	result, err = client.Sandboxes.BrowserAction(context.Background(), req)
+	if err == nil || result == nil || result.OperationID != "op-unknown" || result.Status != sdk.SandboxOpUnknown {
+		t.Fatalf("browser unknown reply: %+v %v", result, err)
+	}
+}
+
+func TestSandboxOperationsPreserveIDOnInvalidSuccessResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		truncated  bool
+	}{
+		{name: "truncated body", body: `{"operation":`, truncated: true},
+		{name: "invalid JSON", body: `{"operation":`},
+		{name: "missing operation fields", body: `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("X-Sandbox-Operation-ID", "op-trunc-200")
+				if tc.truncated {
+					w.Header().Set("Content-Length", "128")
+				}
+				w.WriteHeader(http.StatusOK)
+				io.WriteString(w, tc.body)
+			})
+			ctx := context.Background()
+			browser, err := client.Sandboxes.BrowserAction(
+				ctx,
+				&sdk.BrowserActionRequest{ID: "sb", Action: "tabs"},
+			)
+			if err == nil || browser == nil || browser.OperationID != "op-trunc-200" ||
+				browser.Status != sdk.SandboxOpUnknown {
+				t.Errorf("browser result = %+v, %v", browser, err)
+			}
+			exec, err := client.Sandboxes.Exec(ctx, &sdk.ExecSandboxRequest{ID: "sb", Script: "true"})
+			if err == nil || exec == nil || exec.ID != "op-trunc-200" ||
+				exec.Status != sdk.SandboxOpUnknown {
+				t.Errorf("exec result = %+v, %v", exec, err)
+			}
+		})
 	}
 }

@@ -83,6 +83,7 @@ func Build(ctx context.Context, runtime *app.Runtime, cfg *Config) error {
 	if err != nil {
 		return err
 	}
+	store.WithBrowserEnabled(cfg.Browser.Enabled)
 	if err = store.InitSchema(ctx); err != nil {
 		return err
 	}

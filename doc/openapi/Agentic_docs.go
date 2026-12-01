@@ -2434,6 +2434,64 @@ const docTemplateAgentic = `{
                 }
             }
         },
+        "/v1/sandboxes/{id}/browser": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sandbox"
+                ],
+                "summary": "执行沙箱浏览器动作",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "沙箱 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "浏览器动作",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sandboxcenter.BrowserActionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sandboxcenter.BrowserActionResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "浏览器能力未授权",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "租约或代际冲突",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "502": {
+                        "description": "派发结果未知",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/sandboxes/{id}/operations": {
             "post": {
                 "description": "先持久化 intent 与 dispatch 回执再派发；派发结果不可知时保留 Unknown。",
@@ -3185,6 +3243,9 @@ const docTemplateAgentic = `{
         "agent.AgentConfig": {
             "type": "object",
             "properties": {
+                "browser": {
+                    "$ref": "#/definitions/agent.BrowserPolicy"
+                },
                 "maxTurns": {
                     "type": "integer"
                 },
@@ -3226,6 +3287,35 @@ const docTemplateAgentic = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "agent.BrowserPolicy": {
+            "type": "object",
+            "properties": {
+                "allowHTTP": {
+                    "type": "boolean"
+                },
+                "allowedDomains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "blockedDomains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "maxSnapshotBytes": {
+                    "type": "integer"
+                },
+                "maxTabs": {
+                    "type": "integer"
+                },
+                "maxTimeoutSec": {
+                    "type": "integer"
                 }
             }
         },
@@ -3397,6 +3487,9 @@ const docTemplateAgentic = `{
         "agenticv1.AgentConfig": {
             "type": "object",
             "properties": {
+                "browser": {
+                    "$ref": "#/definitions/agent.BrowserPolicy"
+                },
                 "maxTurns": {
                     "type": "integer"
                 },
@@ -4067,6 +4160,26 @@ const docTemplateAgentic = `{
                 },
                 "restore": {
                     "type": "boolean"
+                }
+            }
+        },
+        "browserpolicy.Artifact": {
+            "type": "object",
+            "properties": {
+                "displayPath": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "relativePath": {
+                    "type": "string"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "sizeBytes": {
+                    "type": "integer"
                 }
             }
         },
@@ -4775,6 +4888,55 @@ const docTemplateAgentic = `{
                 }
             }
         },
+        "sandboxcenter.BrowserActionRequest": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "generation": {
+                    "type": "integer"
+                },
+                "leaseId": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object"
+                },
+                "requestKey": {
+                    "type": "string"
+                },
+                "timeoutSeconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "sandboxcenter.BrowserActionResponse": {
+            "type": "object",
+            "properties": {
+                "artifact": {
+                    "$ref": "#/definitions/browserpolicy.Artifact"
+                },
+                "browserSessionId": {
+                    "type": "string"
+                },
+                "correctable": {
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "operation": {
+                    "$ref": "#/definitions/sandboxcenter.Operation"
+                },
+                "result": {
+                    "type": "object"
+                },
+                "sideEffect": {
+                    "type": "boolean"
+                }
+            }
+        },
         "sandboxcenter.Lease": {
             "type": "object",
             "properties": {
@@ -4913,6 +5075,9 @@ const docTemplateAgentic = `{
         "sandboxcenter.Sandbox": {
             "type": "object",
             "properties": {
+                "browserEnabled": {
+                    "type": "boolean"
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -4964,6 +5129,9 @@ const docTemplateAgentic = `{
                 "reusable": {
                     "type": "boolean"
                 },
+                "runtimeImage": {
+                    "type": "string"
+                },
                 "savedCheckpoint": {
                     "type": "string"
                 },
@@ -4993,6 +5161,9 @@ const docTemplateAgentic = `{
         "sandboxcenter.acquireRequest": {
             "type": "object",
             "properties": {
+                "browserEnabled": {
+                    "type": "boolean"
+                },
                 "idleTTLSeconds": {
                     "type": "integer"
                 },

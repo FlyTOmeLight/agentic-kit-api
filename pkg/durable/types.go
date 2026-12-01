@@ -66,6 +66,23 @@ type AuthorizedSkillRead struct {
 	File       SkillFileSnapshot
 }
 
+type BrowserPolicy = agent.BrowserPolicy
+
+const (
+	ToolsetFilesystem         = agent.ToolsetFilesystem
+	ToolsetBrowser            = agent.ToolsetBrowser
+	BrowserToolPrefix         = agent.BrowserToolPrefix
+	BrowserNavigateToolName   = agent.BrowserNavigateToolName
+	BrowserSnapshotToolName   = agent.BrowserSnapshotToolName
+	BrowserClickToolName      = agent.BrowserClickToolName
+	BrowserTypeToolName       = agent.BrowserTypeToolName
+	BrowserPressKeyToolName   = agent.BrowserPressKeyToolName
+	BrowserSelectToolName     = agent.BrowserSelectToolName
+	BrowserScrollToolName     = agent.BrowserScrollToolName
+	BrowserTabsToolName       = agent.BrowserTabsToolName
+	BrowserScreenshotToolName = agent.BrowserScreenshotToolName
+)
+
 type AgentConfig = agent.AgentConfig
 
 type Agent = agent.Agent

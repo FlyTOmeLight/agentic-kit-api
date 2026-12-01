@@ -135,6 +135,33 @@ func TestGoalIterationConcurrentAndFrozen(t *testing.T) {
 	}
 }
 
+func TestGoalIterationBlocksWhenBrowserDisabled(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	goal, previous := failedGoalIteration(t, store)
+	// The run already existed when the browser feature was switched off.
+	if err := store.DB().
+		Exec(`UPDATE durable_run SET spec = spec || '{"toolsets":["browser"]}'::jsonb WHERE id = ?`, previous.ID).
+		Error; err != nil {
+		t.Fatal(err)
+	}
+	if next, err := store.QueueGoalIteration(ctx); next != nil || err != nil {
+		t.Fatalf("new iteration: %+v (%v)", next, err)
+	}
+	current, err := store.GetGoal(ctx, "owner", goal.ID)
+	if err != nil || current.Status != GoalBlocked || current.ActiveRunID != previous.ID {
+		t.Fatalf("goal did not block: %+v (%v)", current, err)
+	}
+	events, err := store.Events(ctx, "owner", previous.ID, 0)
+	if err != nil || len(events) == 0 {
+		t.Fatalf("goal events: %+v (%v)", events, err)
+	}
+	last := events[len(events)-1]
+	if last.Kind != "GoalBlocked" || !strings.Contains(string(last.Payload), "browser toolset is disabled") {
+		t.Fatalf("missing browser block reason: %+v", last)
+	}
+}
+
 func TestGoalIterationEligibility(t *testing.T) {
 	cases := []struct {
 		name   string

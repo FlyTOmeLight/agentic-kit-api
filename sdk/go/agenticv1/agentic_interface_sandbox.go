@@ -4,6 +4,7 @@ import "context"
 
 // SandboxAPI is the sandbox-center control surface used by workers.
 type SandboxAPI interface {
+	BrowserAction(ctx context.Context, req *BrowserActionRequest) (*SandboxBrowserResult, error)
 	Acquire(ctx context.Context, req *AcquireSandboxRequest) (*SandboxView, error)
 	Get(ctx context.Context, id string) (*SandboxView, error)
 	Renew(ctx context.Context, req *RenewSandboxRequest) (*SandboxLease, error)

@@ -1,6 +1,11 @@
 package agenticv1
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/browserpolicy"
+)
 
 // Sandbox lifecycle status values returned by the sandbox center.
 const (
@@ -21,6 +26,7 @@ const (
 )
 
 type AcquireSandboxRequest struct {
+	BrowserEnabled       bool   `json:"browserEnabled,omitempty"`
 	TenantID             string `json:"tenantId"`
 	OwnerID              string `json:"ownerId"`
 	ProjectID            string `json:"projectId,omitempty"`
@@ -38,6 +44,8 @@ type AcquireSandboxRequest struct {
 }
 
 type Sandbox struct {
+	BrowserEnabled       bool       `json:"browserEnabled"`
+	RuntimeImage         string     `json:"runtimeImage"`
 	ID                   string     `json:"id"`
 	TenantID             string     `json:"tenantId"`
 	OwnerID              string     `json:"ownerId"`
@@ -135,4 +143,24 @@ type SandboxOperation struct {
 type GetSandboxOperationRequest struct {
 	ID          string `json:"-" uri:"id"`
 	OperationID string `json:"-" uri:"opID"`
+}
+
+// BrowserActionRequest addresses an action to a specific lease generation.
+type BrowserActionRequest struct {
+	ID             string          `json:"-" uri:"id"`
+	RequestKey     string          `json:"requestKey"`
+	LeaseID        string          `json:"leaseId"`
+	Generation     int64           `json:"generation"`
+	Action         string          `json:"action"`
+	Params         json.RawMessage `json:"params,omitempty"`
+	TimeoutSeconds int             `json:"timeoutSeconds,omitempty"`
+}
+
+type BrowserArtifact = browserpolicy.Artifact
+
+type SandboxBrowserResult struct {
+	Operation *SandboxOperation `json:"operation"`
+	browserpolicy.Receipt
+	OperationID string `json:"-"`
+	Status      string `json:"-"`
 }

@@ -90,7 +90,7 @@ func createRunClaim(t *testing.T, store *Store, in AcquireInput) {
 		`INSERT INTO durable_run
 		(id, tenant_id, project_id, owner_id, session_id, request_key, request_hash, spec, state, status,
 		 worker_id, epoch, lease_until, deadline, max_attempts)
-		VALUES (?, ?, ?, ?, ?, ?, 'hash', '{}', '{}', 'Running', ?, ?,
+		VALUES (?, ?, ?, ?, ?, ?, 'hash', '{"toolsets":["filesystem"]}', '{}', 'Running', ?, ?,
 		        clock_timestamp() + interval '4 hours', clock_timestamp() + interval '5 hours', 3)`,
 		in.RunID, in.TenantID, "project-1", in.OwnerID, in.RunID, in.RunID, in.WorkerID, in.RunEpoch,
 	).Error
@@ -320,7 +320,7 @@ func TestRunAuthorizationClampsAndBlocksStaleWorker(t *testing.T) {
 		`INSERT INTO durable_run
 		 (id, tenant_id, project_id, owner_id, session_id, request_key, request_hash, spec, state, status,
 		  worker_id, epoch, lease_until, deadline, max_attempts)
-		 VALUES ('run-auth-1', 't1', 'project-1', 'owner-1', 'sess-1', 'rk-1', 'rh-1', '{}', '{}', 'Running',
+		 VALUES ('run-auth-1', 't1', 'project-1', 'owner-1', 'sess-1', 'rk-1', 'rh-1', '{"toolsets":["filesystem"]}', '{}', 'Running',
 		         'worker-a', 2, ?, ?, 3)`,
 		runExpiry, runExpiry.Add(10*time.Minute),
 	).Error; err != nil {

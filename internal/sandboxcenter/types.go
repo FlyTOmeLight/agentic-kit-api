@@ -33,6 +33,8 @@ const (
 
 // Sandbox records the lifecycle fact of one allocated environment.
 type Sandbox struct {
+	BrowserEnabled           bool       `gorm:"not null;default:false" json:"browserEnabled"`
+	RuntimeImage             string     `gorm:"type:text;not null;default:''" json:"runtimeImage,omitempty"`
 	ID                       string     `gorm:"type:text;primaryKey;not null" json:"id"`
 	TenantID                 string     `gorm:"type:text;not null;index;index:sandbox_session_status,priority:1" json:"tenantId"`
 	OwnerID                  string     `gorm:"type:text;not null;index;uniqueIndex:sandbox_owner_request_key,priority:1,where:NOT reusable;index:sandbox_session_status,priority:3" json:"ownerId"`

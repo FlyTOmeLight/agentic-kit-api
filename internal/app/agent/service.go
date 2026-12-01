@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,13 +53,14 @@ type Service interface {
 }
 
 type service struct {
-	db          *gorm.DB
-	artifact    client.ArtifactStore
-	collections sync.Map // agentID → artifact collection ID
+	db             *gorm.DB
+	artifact       client.ArtifactStore
+	browserEnabled bool
+	collections    sync.Map // agentID → artifact collection ID
 }
 
-func NewService(db *gorm.DB, artifact client.ArtifactStore) Service {
-	return &service{db: db, artifact: artifact}
+func NewService(db *gorm.DB, artifact client.ArtifactStore, browserEnabled ...bool) Service {
+	return &service{db: db, artifact: artifact, browserEnabled: len(browserEnabled) > 0 && browserEnabled[0]}
 }
 
 func recordError(err error) error {
@@ -83,7 +85,10 @@ func agentFromRow(r table.Agent) *durable.Agent {
 	}
 }
 
-func validateConfig(c agent.AgentConfig) error {
+func (s *service) validateConfig(c agent.AgentConfig) error {
+	if !s.browserEnabled && (c.Browser != nil || slices.Contains(c.Toolsets, agent.ToolsetBrowser)) {
+		return agent.ErrInvalid
+	}
 	if err := agent.ValidateAgentConfig(c); err != nil {
 		return agent.ErrInvalid
 	}
@@ -108,7 +113,7 @@ func (s *service) CreateAgent(
 	if owner == "" || name == "" || len(name) > 200 {
 		return nil, agent.ErrInvalid
 	}
-	if err := validateConfig(config); err != nil {
+	if err := s.validateConfig(config); err != nil {
 		return nil, err
 	}
 	row := table.Agent{ID: durable.NewID(), OwnerID: owner, Name: name, Draft: config, Revision: 1}
@@ -158,7 +163,7 @@ func (s *service) UpdateAgent(
 	if name == "" || len(name) > 200 || revision < 1 {
 		return nil, agent.ErrInvalid
 	}
-	if err := validateConfig(config); err != nil {
+	if err := s.validateConfig(config); err != nil {
 		return nil, err
 	}
 	if err := validateSubAgentReferences(id, config); err != nil {
@@ -201,6 +206,9 @@ func (s *service) PublishAgent(
 		if row.Revision != revision {
 			return agent.ErrConflict
 		}
+		if err = s.validateConfig(row.Draft); err != nil {
+			return err
+		}
 		if err = validateSubAgentReferences(id, row.Draft); err != nil {
 			return err
 		}
@@ -225,9 +233,6 @@ func (s *service) PublishAgent(
 		}, nil
 	}
 	if err != nil {
-		return nil, err
-	}
-	if err = validateConfig(draft); err != nil {
 		return nil, err
 	}
 	payload, err := json.Marshal(draft)

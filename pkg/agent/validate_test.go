@@ -524,3 +524,44 @@ func TestModelInputModalities(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserToolsetValidation(t *testing.T) {
+	cfg := AgentConfig{
+		Model:    ModelSpec{Name: "test", BaseURL: "https://model.test"},
+		MaxTurns: 1,
+		Toolsets: []string{
+			ToolsetBrowser,
+			ToolsetFilesystem,
+		},
+		Browser: &BrowserPolicy{AllowedDomains: []string{"*.example.test"}},
+	}
+	for i := range 118 {
+		cfg.Tools = append(cfg.Tools, ToolSpec{
+			Name: fmt.Sprintf("tool_%d", i), URL: "https://tool.test",
+			Policy: ReadOnly, Parameters: json.RawMessage(`{"type":"object"}`),
+		})
+	}
+	if err := ValidateAgentConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*AgentConfig){
+		"duplicate toolset":      func(c *AgentConfig) { c.Toolsets = []string{ToolsetBrowser, ToolsetBrowser} },
+		"policy without toolset": func(c *AgentConfig) { c.Toolsets = []string{ToolsetFilesystem} },
+		"reserved prefix":        func(c *AgentConfig) { c.Tools[0].Name = "browser_custom" },
+		"reserved slots": func(c *AgentConfig) {
+			c.Tools = append(c.Tools, ToolSpec{
+				Name: "extra", URL: "https://tool.test",
+				Policy: ReadOnly, Parameters: json.RawMessage(`{"type":"object"}`),
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := cfg
+			invalid.Tools = append([]ToolSpec(nil), cfg.Tools...)
+			change(&invalid)
+			if !errors.Is(ValidateAgentConfig(invalid), ErrInvalidConfig) {
+				t.Fatalf("accepted %s", name)
+			}
+		})
+	}
+}

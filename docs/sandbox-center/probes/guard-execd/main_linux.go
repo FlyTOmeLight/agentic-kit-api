@@ -63,7 +63,11 @@ func socketClient(socket string, timeout time.Duration) *http.Client {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, value any) error {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestSize))
+	return decodeLimit(w, r, value, maxRequestSize)
+}
+
+func decodeLimit(w http.ResponseWriter, r *http.Request, value any, limit int64) error {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	d.DisallowUnknownFields()
 	if err := d.Decode(value); err != nil {
 		return err
@@ -234,6 +238,9 @@ func (b *boundary) watchDeadline() {
 		if a.closed || !time.Now().Before(deadline) {
 			a.closed = true
 			a.mu.Unlock()
+			// Cancel the browser session and exit PID 1 without waiting for
+			// dispatch. Namespace teardown kills every remaining workload.
+			b.browserMgr.CancelActive()
 			log.Print("guard instance lifetime ended")
 			os.Exit(0)
 		}
@@ -407,6 +414,7 @@ type preparedDispatch struct {
 }
 
 type boundary struct {
+	browserMgr        browserManager
 	admission         *admissionState
 	ledger            *ledger
 	execdPID          int
@@ -514,6 +522,7 @@ func (b *boundary) admit(w http.ResponseWriter, r *http.Request) {
 	if !replayed {
 		if err := writeJSONAtomic(admissionFile, record); err != nil {
 			b.admission.close()
+			b.browserMgr.CancelActive()
 			time.AfterFunc(time.Second, func() { os.Exit(0) })
 			http.Error(
 				w,
@@ -571,9 +580,16 @@ func (b *boundary) idle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		b.admission.bound = false
+		b.browserMgr.CancelActive()
 		b.admission.mu.Unlock()
 		b.dispatchMutex.Lock()
 		defer b.dispatchMutex.Unlock()
+		if b.browserMgr.enabled {
+			if err := b.closeBrowser(); err != nil {
+				http.Error(w, "cannot confirm browser process cleanup", http.StatusInternalServerError)
+				return
+			}
+		}
 		if b.uncertainDispatch.Load() {
 			http.Error(w, "cannot confirm dispatch completion", http.StatusInternalServerError)
 			return
@@ -614,18 +630,30 @@ func (b *boundary) idle(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (b *boundary) closeBrowser() error {
+	err := b.browserMgr.Close()
+	if err != nil {
+		b.uncertainDispatch.Store(true)
+		log.Print(err)
+	}
+	return err
+}
+
 // The helper signals only processes it can reach as the unprivileged workload
 // UID. The private PID namespace keeps the signal scoped to this instance.
-func stopWorkloads(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+func stopWorkloads(_ context.Context) error {
+	return stopUID("stop-workloads", 65534)
+}
+
+func stopUID(command string, uid uint32) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	for {
-		cmd := exec.CommandContext(ctx, "/guard", "stop-workloads")
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+		cmd := guardHelper(ctx, uid, command)
 		if err := cmd.Run(); err != nil {
 			return err
 		}
-		running, err := workloadsRunning()
+		running, err := uidRunning(uid)
 		if err != nil || !running {
 			return err
 		}
@@ -637,13 +665,21 @@ func stopWorkloads(ctx context.Context) error {
 	}
 }
 
-func workloadsRunning() (bool, error) {
+func uidRunning(uid uint32) (bool, error) {
+	processes, err := uidProcesses(uid, false)
+	return len(processes) > 0, err
+}
+
+func uidProcesses(uid uint32, includeDead bool) ([]int, error) {
+	wantedUID := strconv.FormatUint(uint64(uid), 10)
 	processes, err := os.ReadDir("/proc")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	var matching []int
 	for _, process := range processes {
-		if _, err := strconv.Atoi(process.Name()); err != nil {
+		pid, err := strconv.Atoi(process.Name())
+		if err != nil {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join("/proc", process.Name(), "status"))
@@ -651,7 +687,7 @@ func workloadsRunning() (bool, error) {
 			continue
 		}
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		var alive, workload bool
 		for _, line := range strings.Split(string(data), "\n") {
@@ -664,15 +700,15 @@ func workloadsRunning() (bool, error) {
 				alive = fields[1] != "Z" && fields[1] != "X"
 			case "Uid:":
 				for _, uid := range fields[1:] {
-					workload = workload || uid == "65534"
+					workload = workload || uid == wantedUID
 				}
 			}
 		}
-		if alive && workload {
-			return true, nil
+		if workload && (alive || includeDead) {
+			matching = append(matching, pid)
 		}
 	}
-	return false, nil
+	return matching, nil
 }
 
 func (b *boundary) readAdmission(w http.ResponseWriter, r *http.Request) {
@@ -1020,12 +1056,12 @@ func (b *boundary) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "pod uid mismatch", http.StatusConflict)
 			return
 		}
-		b.admitMutex.Lock()
 		b.admission.close()
-		b.admitMutex.Unlock()
 		w.WriteHeader(http.StatusOK)
 	case "/operation":
 		b.readOperation(w, r)
+	case "/browser":
+		b.handleBrowser(w, r)
 	case "/command":
 		b.handleCommand(w, r)
 	case "/file-write":
@@ -1118,7 +1154,8 @@ func serve(seconds int) error {
 	}
 	b := &boundary{
 		admission: state, ledger: ledger,
-		client: socketClient(execdSocket, 15*time.Second),
+		browserMgr: browserManager{enabled: os.Getenv("SANDBOX_BROWSER_ENABLED") == "true"},
+		client:     socketClient(execdSocket, 15*time.Second),
 	}
 	defer b.client.CloseIdleConnections()
 	if !state.closed {
@@ -1177,7 +1214,14 @@ func serve(seconds int) error {
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "stop-workloads" && os.Geteuid() == 65534 {
+	if handled, err := browserHelper(os.Args[1:]); handled {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) == 2 && ((os.Args[1] == "stop-workloads" && os.Geteuid() == 65534) ||
+		(os.Args[1] == "stop-browser" && os.Geteuid() == browserUID)) {
 		if err := syscall.Kill(
 			-1,
 			syscall.SIGKILL,
@@ -1194,12 +1238,16 @@ func main() {
 		}
 		log.Fatal(err)
 	}
-	if len(os.Args) != 4 || os.Args[1] != "call" {
-		log.Fatal("usage: guard serve SECONDS | guard call /path JSON")
+	if len(os.Args) < 2 || os.Args[1] != "call" {
+		log.Fatal("usage: guard serve SECONDS | guard call [--timeout SECONDS] /path [JSON]")
 	}
-	client := socketClient(guardSocket, 18*time.Second)
+	path, timeout, body, err := parseCall(os.Args[2:], os.Stdin)
+	if err != nil {
+		log.Fatal(err)
+	}
+	client := socketClient(guardSocket, timeout)
 	defer client.CloseIdleConnections()
-	resp, err := client.Post("http://guard"+os.Args[2], "application/json", strings.NewReader(os.Args[3]))
+	resp, err := client.Post("http://guard"+path, "application/json", bytes.NewReader(body))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -1212,4 +1260,39 @@ func main() {
 	if resp.StatusCode >= 400 {
 		os.Exit(1)
 	}
+}
+
+func parseCall(args []string, stdin io.Reader) (string, time.Duration, []byte, error) {
+	seconds := 18
+	if len(args) >= 2 && args[0] == "--timeout" {
+		var err error
+		seconds, err = strconv.Atoi(args[1])
+		if err != nil || seconds < 1 || seconds > 160 {
+			return "", 0, nil, errors.New("invalid guard call timeout")
+		}
+		args = args[2:]
+	}
+	if len(args) == 0 || len(args) > 2 || !strings.HasPrefix(args[0], "/") {
+		return "", 0, nil, errors.New("guard call requires a path")
+	}
+	// Legacy callers with an attached terminal must not block reading it.
+	var body []byte
+	var err error
+	file, isFile := stdin.(*os.File)
+	terminal := false
+	if isFile {
+		if info, statErr := file.Stat(); statErr == nil {
+			terminal = info.Mode()&os.ModeCharDevice != 0
+		}
+	}
+	if len(args) == 1 || !terminal {
+		body, err = io.ReadAll(io.LimitReader(stdin, (64<<10)+1))
+	}
+	if err != nil || len(body) > 64<<10 {
+		return "", 0, nil, errors.New("invalid guard request body")
+	}
+	if len(body) == 0 && len(args) == 2 {
+		body = []byte(args[1])
+	}
+	return args[0], time.Duration(seconds) * time.Second, body, nil
 }

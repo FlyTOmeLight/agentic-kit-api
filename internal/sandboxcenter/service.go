@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,9 +13,11 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
 )
 
 var (
+	ErrForbidden    = errors.New("sandbox capability forbidden")
 	ErrNotFound     = errors.New("not found")
 	ErrConflict     = errors.New("conflict")
 	ErrLeaseExpired = errors.New("lease expired")
@@ -26,11 +29,18 @@ var (
 
 // Store executes durable sandbox-center transactions.
 type Store struct {
-	db *gorm.DB
+	db             *gorm.DB
+	browserEnabled bool
 }
 
 func NewStore(db *gorm.DB) *Store {
 	return &Store{db: db}
+}
+
+// WithBrowserEnabled sets the admission gate before serving requests.
+func (s *Store) WithBrowserEnabled(enabled bool) *Store {
+	s.browserEnabled = enabled
+	return s
 }
 
 // DB exposes the underlying session for integration tests.
@@ -40,6 +50,9 @@ const idleLifetimeMargin = time.Minute
 
 // Acquire selects a workspace and persists its acquisition before any provider call.
 func (s *Store) Acquire(ctx context.Context, in AcquireInput) (*Sandbox, *Lease, error) {
+	if in.BrowserEnabled && !s.browserEnabled {
+		return nil, nil, ErrForbidden
+	}
 	if in.OwnerID == "" || in.RequestKey == "" || in.ProfileID == "" || in.WorkerID == "" || in.RunID == "" {
 		return nil, nil, fmt.Errorf("%w: missing required fields", ErrInvalidInput)
 	}
@@ -61,6 +74,17 @@ func (s *Store) Acquire(ctx context.Context, in AcquireInput) (*Sandbox, *Lease,
 	var deferredErr error
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		auth, authErr := authorizeRun(ctx, tx, in.OwnerID, in.RunID, in.WorkerID, in.RunEpoch)
+		if !s.browserEnabled && errors.Is(authErr, ErrLeaseClosed) {
+			var hasBrowser bool
+			if err := tx.Raw(`SELECT EXISTS (
+				SELECT 1 FROM durable_run WHERE id = ? AND owner_id = ? AND jsonb_exists(spec->'toolsets', ?)
+			)`, in.RunID, in.OwnerID, agent.ToolsetBrowser).Scan(&hasBrowser).Error; err != nil {
+				return err
+			}
+			if hasBrowser {
+				return ErrForbidden
+			}
+		}
 		if !in.ReuseSession && errors.Is(authErr, ErrLeaseClosed) && in.RestoreFromSandboxID == "" {
 			// Historical single-use receipts can be read after the original claim ended.
 			found, err := replayColdAcquire(tx, in, requestHash, &sb, &ls)
@@ -79,6 +103,11 @@ func (s *Store) Acquire(ctx context.Context, in AcquireInput) (*Sandbox, *Lease,
 				}
 			}
 			return authErr
+		}
+		hasBrowser := slices.Contains(auth.Toolsets, agent.ToolsetBrowser)
+		if (!s.browserEnabled && hasBrowser) || (in.BrowserEnabled && (!hasBrowser ||
+			auth.Filesystem == nil || auth.Filesystem.Provider != "Sandbox")) {
+			return ErrForbidden
 		}
 		if (in.TenantID != "" && in.TenantID != auth.TenantID) ||
 			(in.ProjectID != "" && in.ProjectID != auth.ProjectID) ||
@@ -186,6 +215,8 @@ func (s *Store) Acquire(ctx context.Context, in AcquireInput) (*Sandbox, *Lease,
 			ProjectID:                in.ProjectID,
 			SessionID:                in.SessionID,
 			Reusable:                 in.ReuseSession,
+			BrowserEnabled:           in.BrowserEnabled,
+			RuntimeImage:             in.RuntimeImage,
 			RequestKey:               in.RequestKey,
 			RequestHash:              requestHash,
 			ProfileID:                in.ProfileID,
@@ -301,7 +332,8 @@ func selectSessionWorkspace(tx *gorm.DB, in AcquireInput) (*Sandbox, error, erro
 			expired := sb.IdleExpiresAt == nil || !sb.IdleExpiresAt.After(now) || sb.MaxExpiresAt == nil ||
 				!sb.MaxExpiresAt.After(now.Add(idleLifetimeMargin))
 			if !expired && in.ReuseSession && sb.Reusable && sb.RequiredSave == in.RequiredSave &&
-				sb.ProfileID == in.ProfileID && sb.ProfileRevision == in.ProfileRevision && in.RestoreFromSandboxID == "" {
+				sb.ProfileID == in.ProfileID && sb.ProfileRevision == in.ProfileRevision && in.RestoreFromSandboxID == "" &&
+				sb.BrowserEnabled == in.BrowserEnabled && (!in.BrowserEnabled || sb.RuntimeImage == in.RuntimeImage) {
 				if candidate == nil {
 					candidate = sb
 				}
@@ -936,6 +968,8 @@ func (s *Store) ConfirmDestroyed(ctx context.Context, sandboxID string) error {
 
 // AcquireInput is the semantic request for idempotent acquisition.
 type AcquireInput struct {
+	BrowserEnabled       bool
+	RuntimeImage         string
 	ProjectID            string
 	SessionID            string
 	ReuseSession         bool
@@ -989,6 +1023,9 @@ func hashRequest(in AcquireInput) string {
 			fmt.Sprint(in.ReuseSession),
 			fmt.Sprint(in.IdleTTLSeconds),
 		)
+	}
+	if in.BrowserEnabled {
+		fields = append(fields, "browserEnabled=true", in.RuntimeImage)
 	}
 	return strings.Join(fields, "\x1F")
 }

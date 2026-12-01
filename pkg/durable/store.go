@@ -15,8 +15,9 @@ import (
 // Store executes durable transactions. Open owns its pool; New borrows a
 // database whose lifetime is managed by the caller.
 type Store struct {
-	db    *gorm.DB
-	owned bool
+	db             *gorm.DB
+	owned          bool
+	browserEnabled bool
 }
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
@@ -53,6 +54,12 @@ func New(database *frameworkdb.DB) (*Store, error) {
 		return nil, errors.New("durable store requires a database")
 	}
 	return &Store{db: session(database)}, nil
+}
+
+// WithBrowserEnabled configures browser dispatch before the store starts serving.
+func (s *Store) WithBrowserEnabled(enabled bool) *Store {
+	s.browserEnabled = enabled
+	return s
 }
 
 func (s *Store) Close() {

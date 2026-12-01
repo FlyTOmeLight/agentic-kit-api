@@ -19,6 +19,8 @@ definitions:
     type: object
   agent.AgentConfig:
     properties:
+      browser:
+        $ref: '#/definitions/agent.BrowserPolicy'
       maxTurns:
         type: integer
       mcpServers:
@@ -47,6 +49,25 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  agent.BrowserPolicy:
+    properties:
+      allowHTTP:
+        type: boolean
+      allowedDomains:
+        items:
+          type: string
+        type: array
+      blockedDomains:
+        items:
+          type: string
+        type: array
+      maxSnapshotBytes:
+        type: integer
+      maxTabs:
+        type: integer
+      maxTimeoutSec:
+        type: integer
     type: object
   agent.MCPServerSpec:
     properties:
@@ -158,6 +179,8 @@ definitions:
     type: object
   agenticv1.AgentConfig:
     properties:
+      browser:
+        $ref: '#/definitions/agent.BrowserPolicy'
       maxTurns:
         type: integer
       mcpServers:
@@ -607,6 +630,19 @@ definitions:
     required:
     - document
     - expectedRevision
+    type: object
+  browserpolicy.Artifact:
+    properties:
+      displayPath:
+        type: string
+      path:
+        type: string
+      relativePath:
+        type: string
+      sha256:
+        type: string
+      sizeBytes:
+        type: integer
     type: object
   errors.Error:
     properties:
@@ -1081,6 +1117,38 @@ definitions:
     required:
     - content
     type: object
+  sandboxcenter.BrowserActionRequest:
+    properties:
+      action:
+        type: string
+      generation:
+        type: integer
+      leaseId:
+        type: string
+      params:
+        type: object
+      requestKey:
+        type: string
+      timeoutSeconds:
+        type: integer
+    type: object
+  sandboxcenter.BrowserActionResponse:
+    properties:
+      artifact:
+        $ref: '#/definitions/browserpolicy.Artifact'
+      browserSessionId:
+        type: string
+      correctable:
+        type: boolean
+      error:
+        type: string
+      operation:
+        $ref: '#/definitions/sandboxcenter.Operation'
+      result:
+        type: object
+      sideEffect:
+        type: boolean
+    type: object
   sandboxcenter.Lease:
     properties:
       closedAt:
@@ -1172,6 +1240,8 @@ definitions:
     type: object
   sandboxcenter.Sandbox:
     properties:
+      browserEnabled:
+        type: boolean
       createdAt:
         type: string
       destroyedAt:
@@ -1206,6 +1276,8 @@ definitions:
         type: string
       reusable:
         type: boolean
+      runtimeImage:
+        type: string
       savedCheckpoint:
         type: string
       sessionId:
@@ -1225,6 +1297,8 @@ definitions:
     type: object
   sandboxcenter.acquireRequest:
     properties:
+      browserEnabled:
+        type: boolean
       idleTTLSeconds:
         type: integer
       ownerId:
@@ -2871,6 +2945,44 @@ paths:
           schema:
             $ref: '#/definitions/errors.Error'
       summary: 查询沙箱
+      tags:
+      - Sandbox
+  /v1/sandboxes/{id}/browser:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 沙箱 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 浏览器动作
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/sandboxcenter.BrowserActionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sandboxcenter.BrowserActionResponse'
+        "403":
+          description: 浏览器能力未授权
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "409":
+          description: 租约或代际冲突
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "502":
+          description: 派发结果未知
+          schema:
+            $ref: '#/definitions/errors.Error'
+      summary: 执行沙箱浏览器动作
       tags:
       - Sandbox
   /v1/sandboxes/{id}/operations:

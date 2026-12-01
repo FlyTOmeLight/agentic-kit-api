@@ -89,7 +89,18 @@ func New(
 		authentication.Worker = nil
 	}
 	a := &API{log: log, store: store, redis: cache}
-	a.routes = newRoutes(store, cache, artifact, archive, nil, nil, cfg.Callback, authentication, cfg.Pricing)
+	a.routes = newRoutes(
+		store,
+		cache,
+		artifact,
+		archive,
+		nil,
+		nil,
+		cfg.Callback,
+		authentication,
+		cfg.Pricing,
+		cfg.Browser.Enabled,
+	)
 	return a, nil
 }
 
@@ -110,16 +121,26 @@ func NewWithSandbox(
 	if err != nil {
 		return nil, err
 	}
-	sandboxStore := sandboxcenter.NewStore(db)
+	if err := cfg.ValidateBrowser(); err != nil {
+		return nil, err
+	}
+	sandboxStore := sandboxcenter.NewStore(db).WithBrowserEnabled(cfg.Browser.Enabled)
 	var provider *sandboxcenter.Provider
 	if cfg.Sandbox.K8sContext != "" {
 		provider, err = sandboxcenter.NewProvider(sandboxcenter.K8sConfig{
-			Context:               cfg.Sandbox.K8sContext,
-			Namespace:             cfg.Sandbox.K8sNamespace,
-			GuardImage:            cfg.Sandbox.GuardImage,
-			RuntimeClassName:      cfg.Sandbox.RuntimeClassName,
-			WorkspaceStorageClass: cfg.Sandbox.WorkspaceStorageClass,
-			WorkspaceAccessMode:   cfg.Sandbox.WorkspaceAccessMode,
+			Context:                        cfg.Sandbox.K8sContext,
+			Namespace:                      cfg.Sandbox.K8sNamespace,
+			GuardImage:                     cfg.Sandbox.GuardImage,
+			BrowserImage:                   cfg.Sandbox.BrowserImage,
+			BrowserCPULimit:                cfg.Sandbox.BrowserCPULimit,
+			BrowserMemoryLimit:             cfg.Sandbox.BrowserMemoryLimit,
+			BrowserTmpSizeLimit:            cfg.Sandbox.BrowserTmpSizeLimit,
+			BrowserExternalProxyURL:        cfg.Sandbox.BrowserExternalProxyURL,
+			BrowserExternalProxySecretName: cfg.Sandbox.BrowserExternalProxySecretName,
+			BrowserExternalProxySecretKey:  cfg.Sandbox.BrowserExternalProxySecretKey,
+			RuntimeClassName:               cfg.Sandbox.RuntimeClassName,
+			WorkspaceStorageClass:          cfg.Sandbox.WorkspaceStorageClass,
+			WorkspaceAccessMode:            cfg.Sandbox.WorkspaceAccessMode,
 		})
 		if err != nil {
 			return nil, err
@@ -141,6 +162,7 @@ func NewWithSandbox(
 		cfg.Callback,
 		a.routes.authentication,
 		cfg.Pricing,
+		cfg.Browser.Enabled,
 	)
 	if provider != nil && cfg.Sandbox.CheckpointImage != "" {
 		checkpoints := sandboxcenter.NewService(sandboxStore, provider).

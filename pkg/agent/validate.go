@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/browserpolicy"
 )
 
 var (
@@ -45,6 +48,13 @@ func ValidateAgentConfig(c AgentConfig) error {
 	if len(c.Skills) > 0 {
 		reservedTools++ // Reserve a slot for load_skill.
 	}
+	hasBrowser := slices.Contains(c.Toolsets, ToolsetBrowser)
+	if hasBrowser {
+		reservedTools += 9
+	}
+	if c.Browser != nil && (!hasBrowser || browserpolicy.ValidatePolicy(*c.Browser) != nil) {
+		return ErrInvalidConfig
+	}
 	maxStaticTools := 128 - reservedTools
 	if strings.TrimSpace(model.Name) == "" || !validEndpoint(model.BaseURL) ||
 		!validCredentialEnv(model.APIKeyEnv) || model.ContextWindow < 0 ||
@@ -69,7 +79,7 @@ func ValidateAgentConfig(c AgentConfig) error {
 	}
 	seenSets := map[string]bool{}
 	for _, set := range c.Toolsets {
-		if set != "filesystem" || seenSets[set] {
+		if (set != ToolsetFilesystem && set != ToolsetBrowser) || seenSets[set] {
 			return ErrInvalidConfig
 		}
 		seenSets[set] = true
@@ -78,6 +88,7 @@ func ValidateAgentConfig(c AgentConfig) error {
 	for _, t := range c.Tools {
 		var params map[string]any
 		if strings.TrimSpace(t.Name) == "" || strings.HasPrefix(t.Name, MCPToolPrefix) ||
+			strings.HasPrefix(t.Name, BrowserToolPrefix) ||
 			t.Name == DelegateSubAgentToolName || t.Name == ReadStepResultToolName ||
 			t.Name == LoadSkillToolName ||
 			seen[t.Name] || json.Unmarshal(t.Parameters, &params) != nil ||

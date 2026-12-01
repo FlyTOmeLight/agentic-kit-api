@@ -55,7 +55,7 @@ func workspaceClaim(t *testing.T, store *Store, in AcquireInput, runID string) A
 		`UPDATE durable_run SET session_id = ?, spec = ?::jsonb WHERE id = ?`,
 		in.SessionID,
 		fmt.Sprintf(
-			`{"filesystem":{"provider":"Sandbox","workspace":"/workspace","idleTTLSeconds":%d,"persistWorkspace":%t}}`,
+			`{"toolsets":["filesystem"],"filesystem":{"provider":"Sandbox","workspace":"/workspace","idleTTLSeconds":%d,"persistWorkspace":%t}}`,
 			in.IdleTTLSeconds,
 			in.RequiredSave,
 		),
@@ -127,16 +127,26 @@ func reuseRouter(t *testing.T, store *Store) (*gin.Engine, *Service) {
 	// The provider still encodes commands and verifies the Guard identity receipt.
 	dir := t.TempDir()
 	const kubectl = `#!/bin/sh
-case "$6:${11}" in
+case "$6:${14}" in
+  exec:/browser)
+    payload="$(cat)"
+    printf '%s\n' "$payload" >> "$TEST_BROWSER_DISPATCH_LOG"
+    [ "$7" = -i ] && [ "${12}" = --timeout ] || exit 1
+    case "$payload" in
+      *'"action":"navigate"'*) exit 1 ;;
+      *) printf '200 {"result":{"text":"hello"},"browserSessionId":"session-1"}\n' ;;
+    esac ;;
   exec:/command)
     if [ -n "$TEST_DISPATCH_LOG" ]; then printf "dispatch\n" >> "$TEST_DISPATCH_LOG"; fi
     exit 1 ;;
   exec:/idle)
     if [ "$TEST_REJECT_IDLE" = true ]; then printf '409 rejected\n'; exit 1; fi
-    printf '200 %s,"idle":true}\n' "${12%?}" ;;
+    payload="$(cat)"
+    printf '200 %s,"idle":true}\n' "${payload%?}" ;;
   exec:/admission)
     if [ "$TEST_REJECT_ADMISSION" = true ]; then printf '409 rejected\n'; exit 1; fi
-    printf '200 %s,"podUid":"%s","accepted":true}\n' "${12%?}" "${TEST_POD_UID:-pod-uid}" ;;
+    payload="$(cat)"
+    printf '200 %s,"podUid":"%s","accepted":true}\n' "${payload%?}" "${TEST_POD_UID:-pod-uid}" ;;
   apply:*)
     case "$(cat)" in
       *'"kind":"PersistentVolumeClaim"'*) printf '{"metadata":{"uid":"new-workspace-uid"}}\n' ;;
@@ -162,7 +172,13 @@ esac
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	provider, err := NewProvider(
-		K8sConfig{Context: "test", Namespace: "test", GuardImage: "test", MaxLifetime: 10 * time.Minute},
+		K8sConfig{
+			Context:      "test",
+			Namespace:    "test",
+			GuardImage:   "test",
+			BrowserImage: "browser:test",
+			MaxLifetime:  10 * time.Minute,
+		},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -425,7 +441,12 @@ func TestSessionWorkspaceTransitionalFailure(t *testing.T) {
 }
 
 func TestExpiredSessionWorkspaceRestoresOnlyTheSavedGeneration(t *testing.T) {
-	store := testStore(t)
+	t.Run("expired", func(t *testing.T) { assertWorkspaceRestore(t, false) })
+	t.Run("browser capability changed", func(t *testing.T) { assertWorkspaceRestore(t, true) })
+}
+
+func assertWorkspaceRestore(t *testing.T, browser bool) {
+	store := testStore(t).WithBrowserEnabled(browser)
 	_, service := reuseRouter(t, store)
 	ctx := t.Context()
 	base := newSessionAcquire(t, store)
@@ -446,14 +467,20 @@ func TestExpiredSessionWorkspaceRestoresOnlyTheSavedGeneration(t *testing.T) {
 	if err != nil || idle.Status != SandboxStatusIdle {
 		t.Fatalf("second idle: %+v %v", idle, err)
 	}
-	if err := store.db.Exec(
-		"UPDATE sandbox SET idle_expires_at = clock_timestamp() - interval '1 second' WHERE id = ?",
-		sb.ID,
-	).Error; err != nil {
-		t.Fatal(err)
+	if !browser {
+		if err := store.db.Exec(
+			"UPDATE sandbox SET idle_expires_at = clock_timestamp() - interval '1 second' WHERE id = ?",
+			sb.ID,
+		).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	third := workspaceClaim(t, store, base, "run-3")
 	third.RequestKey = first.RequestKey
+	if browser {
+		third.BrowserEnabled, third.RuntimeImage = true, "browser:test"
+		setBrowserClaim(t, store, third.RunID, "/workspace")
+	}
 	for range 2 {
 		if _, _, err := store.Acquire(ctx, third); !errors.Is(err, ErrSaveBlocked) {
 			t.Fatalf("acquired before expired workspace saved: %v", err)
@@ -502,7 +529,8 @@ func TestExpiredSessionWorkspaceRestoresOnlyTheSavedGeneration(t *testing.T) {
 	}
 	cold, coldLease, err := store.Acquire(ctx, third)
 	if err != nil || cold.ID == sb.ID || cold.Status != SandboxStatusProvisioning ||
-		cold.RestoreFromSandboxID != "" || cold.AutoRestoreFromSandboxID != sb.ID || cold.ResumeCheckpoint != checkpoint {
+		cold.RestoreFromSandboxID != "" || cold.AutoRestoreFromSandboxID != sb.ID || cold.ResumeCheckpoint != checkpoint ||
+		cold.BrowserEnabled != browser || cold.RuntimeImage != third.RuntimeImage {
 		t.Fatalf("automatic cold restore: %+v %v", cold, err)
 	}
 	service.WithCheckpoints(CheckpointConfig{Image: "test-checkpoint", StorePVC: "test-store"})
@@ -1022,9 +1050,9 @@ func TestReusableRenewReplayPreservesMicrosecondDeadline(t *testing.T) {
 	dir := t.TempDir()
 	deadlineLog := filepath.Join(dir, "deadlines.log")
 	const kubectl = `#!/bin/sh
-case "$6:${11}" in
+case "$6:${14}" in
   exec:/admission)
-    payload="${12}"
+    payload="$(cat)"
     rev="$(printf '%s' "$payload" | sed -n 's/.*"revision":\([0-9]*\).*/\1/p')"
     dl="$(printf '%s' "$payload" | sed -n 's/.*"deadline":"\([^"]*\)".*/\1/p')"
     if [ "$rev" = "2" ]; then
@@ -1055,7 +1083,13 @@ esac
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TEST_DEADLINE_LOG", deadlineLog)
 	provider, err := NewProvider(
-		K8sConfig{Context: "test", Namespace: "test", GuardImage: "test", MaxLifetime: time.Hour},
+		K8sConfig{
+			Context:      "test",
+			Namespace:    "test",
+			GuardImage:   "test",
+			BrowserImage: "browser:test",
+			MaxLifetime:  time.Hour,
+		},
 	)
 	if err != nil {
 		t.Fatal(err)

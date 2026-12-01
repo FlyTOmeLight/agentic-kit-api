@@ -13,6 +13,7 @@ import (
 	frameworkredis "github.com/FlyTOmeLight/server-go/redis"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/browserproxy"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 )
 
@@ -24,6 +25,7 @@ type Service struct {
 	DB            db.Config
 	Redis         frameworkredis.Config
 	Sandbox       SandboxConfig
+	Browser       BrowserConfig
 	Worker        WorkerConfig
 	Callback      CallbackConfig
 	Artifact      Artifact
@@ -75,16 +77,27 @@ type WorkerConfig struct {
 // K8sContext disables the runtime provider: metadata routes stay available
 // and provisioning reports NotReady.
 type SandboxConfig struct {
-	AllowedServices         []string
-	K8sContext              string
-	K8sNamespace            string
-	GuardImage              string
-	RuntimeClassName        string
-	CheckpointImage         string
-	CheckpointStoreHostPath string
-	CheckpointStorePVC      string
-	WorkspaceStorageClass   string
-	WorkspaceAccessMode     string
+	BrowserImage                   string
+	BrowserCPULimit                string
+	BrowserMemoryLimit             string
+	BrowserTmpSizeLimit            string
+	BrowserExternalProxyURL        string
+	BrowserExternalProxySecretName string
+	BrowserExternalProxySecretKey  string
+	AllowedServices                []string
+	K8sContext                     string
+	K8sNamespace                   string
+	GuardImage                     string
+	RuntimeClassName               string
+	CheckpointImage                string
+	CheckpointStoreHostPath        string
+	CheckpointStorePVC             string
+	WorkspaceStorageClass          string
+	WorkspaceAccessMode            string
+}
+
+type BrowserConfig struct {
+	Enabled bool
 }
 
 // Load decodes the framework snapshot used by the server.
@@ -172,6 +185,9 @@ func (cfg Service) ValidateAPI() error {
 	if len(cfg.Callback.AllowedSources) > 0 && strings.TrimSpace(cfg.Callback.SigningSecret) == "" {
 		return errors.New("Callback.SigningSecret is required with AllowedSources")
 	}
+	if err := cfg.ValidateBrowser(); err != nil {
+		return err
+	}
 	if cfg.Sandbox.CheckpointImage != "" || cfg.Sandbox.CheckpointStoreHostPath != "" ||
 		cfg.Sandbox.CheckpointStorePVC != "" {
 		if cfg.Sandbox.K8sContext == "" || cfg.Sandbox.CheckpointImage == "" ||
@@ -246,4 +262,16 @@ func (cfg Service) ValidateTenant() error {
 		return errors.New("Tenant.Timeout must not be negative")
 	}
 	return nil
+}
+
+// ValidateBrowser validates the optional runtime and its trusted proxy endpoint.
+func (cfg Service) ValidateBrowser() error {
+	if cfg.Browser.Enabled && cfg.Sandbox.K8sContext != "" && strings.TrimSpace(cfg.Sandbox.BrowserImage) == "" {
+		return errors.New("Sandbox.BrowserImage is required when Browser.Enabled and K8sContext are set")
+	}
+	return browserproxy.ValidateUpstreamConfig(
+		cfg.Sandbox.BrowserExternalProxyURL,
+		cfg.Sandbox.BrowserExternalProxySecretName,
+		cfg.Sandbox.BrowserExternalProxySecretKey,
+	)
 }

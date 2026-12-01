@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/browserpolicy"
 )
 
 // ErrInvalidConfig rejects a configuration that violates generic asset rules.
@@ -110,7 +112,34 @@ type SkillRef struct {
 	Shared      bool   `json:"shared,omitempty"`
 }
 
+// BrowserPolicy is the frozen URL and resource policy for a browser toolset.
+type BrowserPolicy = browserpolicy.Policy
+
+func CloneBrowserPolicy(policy *BrowserPolicy) *BrowserPolicy {
+	if policy == nil {
+		return nil
+	}
+	clone := policy.Clone()
+	return &clone
+}
+
+const (
+	ToolsetFilesystem         = "filesystem"
+	ToolsetBrowser            = "browser"
+	BrowserToolPrefix         = "browser_"
+	BrowserNavigateToolName   = "browser_navigate"
+	BrowserSnapshotToolName   = "browser_snapshot"
+	BrowserClickToolName      = "browser_click"
+	BrowserTypeToolName       = "browser_type"
+	BrowserPressKeyToolName   = "browser_press_key"
+	BrowserSelectToolName     = "browser_select"
+	BrowserScrollToolName     = "browser_scroll"
+	BrowserTabsToolName       = "browser_tabs"
+	BrowserScreenshotToolName = "browser_screenshot"
+)
+
 type AgentConfig struct {
+	Browser      *BrowserPolicy  `json:"browser,omitempty"`
 	Toolsets     []string        `json:"toolsets,omitempty"`
 	SystemPrompt string          `json:"systemPrompt"`
 	Model        ModelSpec       `json:"model"`

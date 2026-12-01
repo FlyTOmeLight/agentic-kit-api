@@ -30,6 +30,7 @@ func CompileRunSpec(
 		Tools:         cloneTools(config.Tools),
 		MCPServers:    cloneMCPServers(config.MCPServers),
 		Toolsets:      slices.Clone(config.Toolsets),
+		Browser:       agent.CloneBrowserPolicy(config.Browser),
 		MaxTurns:      config.MaxTurns,
 		SelfDelegate:  config.SelfDelegate,
 		Scope:         clonePointer(scope),
@@ -56,6 +57,7 @@ func CloneSubAgents(subAgents []SubAgentSnapshot) []SubAgentSnapshot {
 			)
 		}
 		sub.Toolsets = slices.Clone(sub.Toolsets)
+		sub.Browser = agent.CloneBrowserPolicy(sub.Browser)
 		sub.Model = cloneModel(sub.Model)
 		sub.Tools = cloneTools(sub.Tools)
 		sub.MCPServers = cloneMCPServers(sub.MCPServers)

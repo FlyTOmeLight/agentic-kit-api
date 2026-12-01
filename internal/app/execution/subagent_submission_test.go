@@ -321,3 +321,108 @@ func assertSubAgentSubmission(t *testing.T, run *execpkg.Run, created bool, err,
 		t.Fatalf("submission run = %+v, created = %v, error = %v, want %v", run, created, err, want)
 	}
 }
+
+func TestBrowserSubmissionGateAndSandboxBinding(t *testing.T) {
+	store := tenantTestStore(t)
+	ctx := access.WithScope(context.Background(), access.Scope{TenantID: "tenant"})
+	identity := client.Identity{TenantID: "tenant"}
+	artifact := &subAgentArtifactStore{versions: make(map[string][]byte)}
+	plain := agent.AgentConfig{Model: agent.ModelSpec{Name: "model", BaseURL: "https://model.test"}, MaxTurns: 5}
+	child := plain
+	child.Toolsets = []string{agent.ToolsetBrowser}
+	child.Browser = &agent.BrowserPolicy{AllowedDomains: []string{"child.test"}}
+	createSubAgentFixture(t, store, artifact, "browser-child", "tenant", "owner", child)
+	parent := plain
+	parent.SubAgents = []agent.SubAgentSpec{
+		{Name: "browser", Description: "Read the site", AgentID: "browser-child"},
+	}
+	createSubAgentFixture(t, store, artifact, "parent", "tenant", "owner", parent)
+	root := child
+	root.Browser = &agent.BrowserPolicy{AllowedDomains: []string{"root.test"}}
+	root.SubAgents = parent.SubAgents
+	createSubAgentFixture(t, store, artifact, "browser-root", "tenant", "owner", root)
+	svc := NewService(store, artifact)
+	input := execpkg.ExecutionSpec{
+		AgentID:      "parent",
+		AgentVersion: 1,
+		Query:        "query",
+		Scope:        &workspace.Scope{TenantID: "tenant", ActorID: "owner", TaskID: "task", RoundID: "round"},
+		Filesystem: &execpkg.FilesystemBinding{
+			Provider:  "Sandbox",
+			URL:       "https://sandbox.test",
+			TokenEnv:  "SANDBOX_TOKEN",
+			Workspace: "/workspace",
+		},
+	}
+	submit := func(key string) (*execpkg.Run, error) {
+		input.Scope.TaskID = key
+		run, _, err := svc.SubmitApplication(
+			ctx,
+			identity,
+			"owner",
+			key,
+			input,
+			time.Minute,
+			memory.SelectionOff,
+			memory.RecallFilter{},
+		)
+		return run, err
+	}
+	for _, id := range []string{"parent", "browser-root"} {
+		input.AgentID = id
+		if _, err := submit("disabled-" + id); !errors.Is(err, agent.ErrInvalid) {
+			t.Fatalf("disabled application %s: %v", id, err)
+		}
+	}
+	session, err := store.CreateSession(ctx, "owner", "browser-root", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := func(key string) error {
+		_, _, err := svc.SubmitChat(
+			ctx,
+			identity,
+			"owner",
+			session.ID,
+			key,
+			"query",
+			nil,
+			time.Minute,
+			3,
+			memory.SelectionOff,
+			memory.RecallFilter{},
+		)
+		return err
+	}
+	if err := chat("disabled-chat"); !errors.Is(err, agent.ErrInvalid) {
+		t.Fatalf("disabled chat: %v", err)
+	}
+	svc.WithBrowserEnabled(true)
+	if err := chat("enabled-chat"); !errors.Is(err, durable.ErrInvalid) && !errors.Is(err, agent.ErrInvalid) {
+		t.Fatalf("chat with browser toolset: %v", err)
+	}
+	input.Filesystem.Provider = "AIO"
+	if _, err := submit("aio"); !errors.Is(err, durable.ErrInvalid) {
+		t.Fatalf("AIO application: %v", err)
+	}
+	input.Filesystem.Provider = "Sandbox"
+	for _, id := range []string{"parent", "browser-root"} {
+		input.AgentID = id
+		input.Filesystem.Workspace = "/data/project"
+		if _, err := submit("invalid-workspace-" + id); !errors.Is(err, durable.ErrInvalid) {
+			t.Fatalf("application %s outside /workspace: %v", id, err)
+		}
+		input.Filesystem.Workspace = "/workspace/sub"
+		run, err := submit("valid-workspace-" + id)
+		if err != nil || run.Spec.Filesystem.Workspace != "/workspace/sub" {
+			t.Fatalf("application %s with valid workspace: %+v (%v)", id, run, err)
+		}
+		wantRoot := id == "browser-root"
+		if (run.Spec.Browser != nil) != wantRoot ||
+			(wantRoot && run.Spec.Browser.AllowedDomains[0] != "root.test") ||
+			len(run.Spec.SubAgents) != 1 || run.Spec.SubAgents[0].Browser == nil ||
+			run.Spec.SubAgents[0].Browser.AllowedDomains[0] != "child.test" {
+			t.Fatalf("application %s froze unexpected browser policies: %+v", id, run.Spec)
+		}
+	}
+}

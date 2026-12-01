@@ -43,14 +43,16 @@ func newRoutes(
 	callbackCfg config.CallbackConfig,
 	authentication Authentication,
 	pricing execution.PricingCatalog,
+	browserEnabled ...bool,
 ) *routes {
-	exec := appexec.NewService(store, artifact).WithPricing(pricing)
+	exec := appexec.NewService(store, artifact).WithPricing(pricing).
+		WithBrowserEnabled(len(browserEnabled) > 0 && browserEnabled[0])
 	memorySvc := appmemory.NewService(store.DB(), archive).
 		WithProjectReadCheck(authentication.ProjectRead).
 		WithProjectWriteCheck(authentication.ProjectWrite)
 	exec = exec.WithMemoryRecaller(memorySvc).WithProjectReadCheck(authentication.ProjectRead)
 	r := &routes{
-		agent: agent.NewController(agent.NewService(store.DB(), artifact)),
+		agent: agent.NewController(agent.NewService(store.DB(), artifact, browserEnabled...)),
 		session: session.NewController(
 			session.NewServiceWithProjectRead(store, exec, authentication.ProjectRead),
 		),

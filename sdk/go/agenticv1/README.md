@@ -106,6 +106,24 @@ func NewConversation(sessions sdk.SessionAPI) *Conversation {
 
 释放返回 SaveBlocked 表示保存尚未完成，需查询到 Destroyed 和非空 SavedCheckpoint 后才能作为恢复来源。同一申请重试保留 requestKey；修改恢复来源必须使用新请求键。当前实现与本地验证范围见仓库 `docs/sandbox-center/layerfs-save-verification.md`。
 
+## 受限浏览器
+
+使用 `ToolsetBrowser` 和可选 `BrowserPolicy` 配置 Agent。受信任应用执行提交 Sandbox 工作区。`AcquireSandboxRequest.BrowserEnabled` 申请浏览器镜像，检查响应的 `Sandbox.BrowserEnabled`，并使用 `Lease.ID` 和 `Lease.SandboxGeneration` 执行动作。
+
+```go
+result, err := client.Sandboxes.BrowserAction(ctx, &agenticv1.BrowserActionRequest{
+    ID:             sandbox.ID,
+    LeaseID:        lease.ID,
+    Generation:     lease.SandboxGeneration,
+    RequestKey:     "navigate-1",
+    Action:         "navigate",
+    Params:         json.RawMessage(`{"url":"https://example.com"}`),
+    TimeoutSeconds: 30,
+})
+```
+
+`BrowserAction` 使用独立请求期限，调用方传入的 `ctx` 仍可提前取消。若返回 `err` 和 `Status == SandboxOpUnknown` 的非空结果，使用 `OperationID` 调用 `GetOperation`。已经完成的 `SandboxOperation.Output` 可解码为浏览器动作回执。`Correctable` 为真且 `SideEffect` 为假时，可以按错误提示修正参数后使用新请求键执行。截图回执的 `Artifact.Path` 指向 `/workspace/.browser-screenshots/` 中的权威文件，`DisplayPath` 可选，指向工作区子目录中的展示副本。动作参数见[浏览器接口](../../../docs/api.md#受限浏览器)，运行时升级见[浏览器开闸](../../../docs/sandbox-center/browser-rollout.md)。
+
 ## 布局迁移
 
 旧导入路径 `github.com/FlyTOmeLight/agentic-kit-api/sdk` 已移除，改用 `github.com/FlyTOmeLight/agentic-kit-api/sdk/go/agenticv1`。可用 `sdk` 别名保留调用代码的类型前缀；业务路径和成功响应字段保持原契约；错误采用框架的平铺格式，详见上文错误处理。框架客户端的传输资源由 Client.Close 释放，调用方须在全部请求与事件流结束后关闭。

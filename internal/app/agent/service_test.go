@@ -308,3 +308,52 @@ func TestPublishWithoutTenantIsUnavailable(t *testing.T) {
 		t.Fatalf("want unavailable without tenant, got %v", err)
 	}
 }
+
+func TestBrowserGateCoversAgentLifecycle(t *testing.T) {
+	closed, fake := testService(t)
+	open := NewService(closed.db, fake, true)
+	ctx := context.Background()
+	cfg := testConfig("browser")
+	cfg.Toolsets = []string{agent.ToolsetBrowser}
+	cfg.Browser = &agent.BrowserPolicy{AllowedDomains: []string{"example.test"}}
+	if _, err := closed.CreateAgent(ctx, "owner", "browser", cfg); !errors.Is(err, agent.ErrInvalid) {
+		t.Fatalf("disabled create: %v", err)
+	}
+	draft, err := open.CreateAgent(ctx, "owner", "browser", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := closed.UpdateAgent(
+		ctx,
+		"owner",
+		draft.ID,
+		draft.Name,
+		draft.Revision,
+		cfg,
+	); !errors.Is(
+		err,
+		agent.ErrInvalid,
+	) {
+		t.Fatalf("disabled update: %v", err)
+	}
+	if _, err := closed.PublishAgent(
+		ctx,
+		testIdentity(),
+		"owner",
+		draft.ID,
+		draft.Revision,
+	); !errors.Is(
+		err,
+		agent.ErrInvalid,
+	) {
+		t.Fatalf("disabled publish: %v", err)
+	}
+	updated, err := open.UpdateAgent(ctx, "owner", draft.ID, draft.Name, draft.Revision, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := open.PublishAgent(ctx, testIdentity(), "owner", draft.ID, updated.Revision)
+	if err != nil || version.Config.Browser == nil || version.Config.Browser.AllowedDomains[0] != "example.test" {
+		t.Fatalf("enabled publish: %+v %v", version, err)
+	}
+}
