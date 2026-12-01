@@ -391,7 +391,9 @@ func TestCommitBoundaryEvaluationWindowRollsBackWithTransaction(t *testing.T) {
 	claimed := claim(t, s, "worker")
 	activateEvaluationEnvironment(t, s, claimed)
 	t.Cleanup(func() {
-		_ = s.DB().Exec(`DROP TRIGGER IF EXISTS reject_evaluation_window_event ON durable_event; DROP FUNCTION IF EXISTS reject_evaluation_window_event()`).Error
+		_ = s.DB().
+			Exec(`DROP TRIGGER IF EXISTS reject_evaluation_window_event ON durable_event; DROP FUNCTION IF EXISTS reject_evaluation_window_event()`).
+			Error
 	})
 	if err := s.DB().WithContext(ctx).Exec(`
 		CREATE FUNCTION reject_evaluation_window_event() RETURNS trigger

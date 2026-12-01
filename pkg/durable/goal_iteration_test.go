@@ -284,7 +284,9 @@ func TestGoalIterationRollsBackWithEvent(t *testing.T) {
 	store := testStore(t)
 	goal, previous := failedGoalIteration(t, store)
 	t.Cleanup(func() {
-		_ = store.db.Exec(`ALTER TABLE durable_event DROP CONSTRAINT IF EXISTS injected_iteration_failure`).Error
+		_ = store.db.Exec(
+			`ALTER TABLE durable_event DROP CONSTRAINT IF EXISTS injected_iteration_failure`,
+		).Error
 	})
 	if err := store.db.Exec(
 		`ALTER TABLE durable_event ADD CONSTRAINT injected_iteration_failure CHECK (kind <> 'GoalIterationQueued')`,

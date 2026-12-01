@@ -271,7 +271,9 @@ func TestResultAndEventCommitTogether(t *testing.T) {
 	r := claim(t, s, "a")
 	// Force an event insert failure: the state update MUST roll back too.
 	t.Cleanup(func() {
-		_ = s.db.Exec(`DROP TRIGGER IF EXISTS reject_event ON durable_event; DROP FUNCTION IF EXISTS reject_event()`).Error
+		_ = s.db.Exec(
+			`DROP TRIGGER IF EXISTS reject_event ON durable_event; DROP FUNCTION IF EXISTS reject_event()`,
+		).Error
 	})
 	err := s.db.WithContext(ctx).
 		Exec(`CREATE FUNCTION reject_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END; $$; CREATE TRIGGER reject_event BEFORE INSERT ON durable_event FOR EACH ROW EXECUTE FUNCTION reject_event()`).

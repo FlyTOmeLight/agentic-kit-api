@@ -357,7 +357,9 @@ func TestMessageAndRunRollbackTogether(t *testing.T) {
 	ctx := context.Background()
 	session, cfg := testConversation(t, s, Spec{})
 	t.Cleanup(func() {
-		_ = s.db.Exec(`DROP TRIGGER IF EXISTS reject_message ON agent_message; DROP FUNCTION IF EXISTS reject_message()`).Error
+		_ = s.db.Exec(
+			`DROP TRIGGER IF EXISTS reject_message ON agent_message; DROP FUNCTION IF EXISTS reject_message()`,
+		).Error
 	})
 	err := s.db.Exec(
 		`CREATE FUNCTION reject_message() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END; $$; CREATE TRIGGER reject_message BEFORE INSERT ON agent_message FOR EACH ROW EXECUTE FUNCTION reject_message()`,

@@ -227,7 +227,9 @@ func TestUnblockBusySessionAndRollback(t *testing.T) {
 			case "event failure":
 				want = nil
 				t.Cleanup(func() {
-					_ = store.db.Exec(`ALTER TABLE durable_event DROP CONSTRAINT IF EXISTS reject_unblock`).Error
+					_ = store.db.Exec(
+						`ALTER TABLE durable_event DROP CONSTRAINT IF EXISTS reject_unblock`,
+					).Error
 				})
 				if err := store.db.Exec(
 					`ALTER TABLE durable_event ADD CONSTRAINT reject_unblock CHECK (kind <> 'RunUnblocked')`,

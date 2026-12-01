@@ -494,7 +494,9 @@ func TestRecordUsageAndSteerGoalLockOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = s.db.Exec(`DROP TRIGGER IF EXISTS usage_lock_barrier ON durable_run; DROP FUNCTION IF EXISTS usage_lock_barrier()`).Error
+		_ = s.db.Exec(
+			`DROP TRIGGER IF EXISTS usage_lock_barrier ON durable_run; DROP FUNCTION IF EXISTS usage_lock_barrier()`,
+		).Error
 	})
 	if err = s.db.WithContext(ctx).Exec(`
 		CREATE FUNCTION usage_lock_barrier() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -18,8 +18,10 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 )
 
-var sharedTestPool = testdb.NewSchemaPool[*gorm.DB](testdb.DefaultPoolSize())
-var testSchemaSeq atomic.Uint64
+var (
+	sharedTestPool = testdb.NewSchemaPool[*gorm.DB](testdb.DefaultPoolSize())
+	testSchemaSeq  atomic.Uint64
+)
 
 func nextTestSchemaName() string {
 	return fmt.Sprintf("sandbox_test_%d_%d", time.Now().UnixNano(), testSchemaSeq.Add(1))

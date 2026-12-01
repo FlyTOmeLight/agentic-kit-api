@@ -170,7 +170,9 @@ func TestBoundaryBlockEventFailureRollsBack(t *testing.T) {
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{})
 	t.Cleanup(func() {
-		_ = s.db.Exec(`DROP TRIGGER IF EXISTS reject_run_blocked ON durable_event; DROP FUNCTION IF EXISTS reject_run_blocked()`).Error
+		_ = s.db.Exec(
+			`DROP TRIGGER IF EXISTS reject_run_blocked ON durable_event; DROP FUNCTION IF EXISTS reject_run_blocked()`,
+		).Error
 	})
 	if err := s.db.Exec(`CREATE FUNCTION reject_run_blocked() RETURNS trigger AS $$
 BEGIN
