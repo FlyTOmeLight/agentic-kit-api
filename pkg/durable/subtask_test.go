@@ -56,6 +56,7 @@ func spawnWaitingParent(t *testing.T, s *Store, ctx context.Context, query strin
 }
 
 func TestSubtaskCompletionWakesParent(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	parent, child := spawnWaitingParent(t, s, ctx, "child question")
@@ -107,6 +108,7 @@ func TestSubtaskCompletionWakesParent(t *testing.T) {
 }
 
 func TestSubtaskOrphanedWhenParentCanceled(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	parent, child := spawnWaitingParent(t, s, ctx, "child question")
@@ -147,6 +149,7 @@ func TestSubtaskOrphanedWhenParentCanceled(t *testing.T) {
 }
 
 func TestSubtaskBudgetChargesGoal(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -206,6 +209,7 @@ func TestSubtaskBudgetChargesGoal(t *testing.T) {
 }
 
 func TestSubtaskTerminalChildResolvesParent(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	parent, child := spawnWaitingParent(t, s, ctx, "child question")

@@ -3,15 +3,68 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"net/url"
 	"os"
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/testdb"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 )
+
+var sharedTestSchema testdb.SharedSchema[*durable.Store]
+
+func TestMain(m *testing.M) {
+	os.Exit(runWithSharedTestStore(m))
+}
+
+func runWithSharedTestStore(m *testing.M) int {
+	defer sharedTestSchema.Cleanup()
+	return m.Run()
+}
+
+func openSharedTestStore(ctx context.Context, dsn string) (*durable.Store, *gorm.DB, func(), error) {
+	var admin, s *durable.Store
+	var schema string
+	cleanup := func() {
+		if s != nil {
+			s.Close()
+		}
+		if admin != nil {
+			if schema != "" {
+				_ = admin.DB().Exec(`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`).Error
+			}
+			admin.Close()
+		}
+	}
+	adminDSN, err := testdb.FastTestDSN(dsn, "")
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	admin, err = durable.Open(ctx, adminDSN)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	schema = "test_" + durable.NewID()
+	if err = admin.DB().WithContext(ctx).Exec(`CREATE SCHEMA ` + schema).Error; err != nil {
+		return nil, nil, cleanup, err
+	}
+	scopedDSN, err := testdb.FastTestDSN(dsn, schema)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	s, err = durable.Open(ctx, scopedDSN)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	if err = s.InitSchema(ctx); err != nil {
+		return nil, nil, cleanup, err
+	}
+	return s, s.DB(), cleanup, nil
+}
 
 func durableTestStore(t *testing.T) *durable.Store {
 	t.Helper()
@@ -19,37 +72,7 @@ func durableTestStore(t *testing.T) *durable.Store {
 	if dsn == "" {
 		t.Skip("TEST_DATABASE_URL required for PostgreSQL integration tests")
 	}
-	ctx := context.Background()
-	admin, err := durable.Open(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := "test_" + durable.NewID()
-	if err = admin.DB().WithContext(ctx).Exec(`CREATE SCHEMA ` + schema).Error; err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	s, err := durable.Open(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		s.Close()
-		if err := admin.DB().WithContext(ctx).Exec(`DROP SCHEMA ` + schema + ` CASCADE`).Error; err != nil {
-			t.Error(err)
-		}
-		admin.Close()
-	})
-	if err = s.InitSchema(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return sharedTestSchema.Reset(t, dsn, openSharedTestStore)
 }
 
 func createDurableRun(t *testing.T, s *durable.Store) *durable.Run {

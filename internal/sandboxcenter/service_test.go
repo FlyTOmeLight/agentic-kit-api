@@ -4,17 +4,98 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"testing"
 	"time"
 
 	frameworkdb "github.com/FlyTOmeLight/server-go/db"
+	_ "github.com/FlyTOmeLight/server-go/db/postgres"
 	"gorm.io/gorm"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/testdb"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 )
+
+var sharedTestPool = testdb.NewSchemaPool[*gorm.DB](testdb.DefaultPoolSize())
+
+func TestMain(m *testing.M) {
+	os.Exit(runWithSharedTestStore(m))
+}
+
+func runWithSharedTestStore(m *testing.M) int {
+	defer sharedTestPool.Cleanup()
+	return m.Run()
+}
+
+func openSharedTestSession(ctx context.Context, dsn string) (*gorm.DB, *gorm.DB, func(), error) {
+	var db, db2 *frameworkdb.DB
+	var schemaName string
+	cleanup := func() {
+		if db2 != nil {
+			if sqlDB, err := db2.DB(); err == nil {
+				_ = sqlDB.Close()
+			}
+		}
+		if db != nil {
+			if schemaName != "" {
+				_ = db.Exec("DROP SCHEMA IF EXISTS " + schemaName + " CASCADE").Error
+			}
+			if sqlDB, err := db.DB(); err == nil {
+				_ = sqlDB.Close()
+			}
+		}
+	}
+	adminDSN, err := testdb.FastTestDSN(dsn, "")
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	db, err = frameworkdb.NewDB(ctx, &frameworkdb.Config{
+		Driver:       frameworkdb.DriverPostgreSQL,
+		DSN:          adminDSN,
+		MaxOpenConns: 4,
+		MaxIdleConns: 2,
+	})
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	schemaName = fmt.Sprintf("sandbox_test_%d", time.Now().UnixNano())
+	if err := db.Exec("CREATE SCHEMA " + schemaName).Error; err != nil {
+		return nil, nil, cleanup, err
+	}
+	scopedDSN, err := testdb.FastTestDSN(dsn, schemaName)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	db2, err = frameworkdb.NewDB(ctx, &frameworkdb.Config{
+		Driver:       frameworkdb.DriverPostgreSQL,
+		DSN:          scopedDSN,
+		MaxOpenConns: 4,
+		MaxIdleConns: 2,
+	})
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	session := db2.Session(&gorm.Session{})
+	if err := session.AutoMigrate(
+		&table.Agent{},
+		&table.AgentVersion{},
+		&table.Session{},
+		&table.Run{},
+		&table.Goal{},
+		&table.Evaluation{},
+		&table.Step{},
+		&table.Event{},
+		&table.Message{},
+		&table.RunEnvironment{},
+		&Sandbox{},
+		&Lease{},
+		&Operation{},
+	); err != nil {
+		return nil, nil, cleanup, err
+	}
+	return session, session, cleanup, nil
+}
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
@@ -22,10 +103,23 @@ func testStore(t *testing.T) *Store {
 	if dsn == "" {
 		t.Skip("TEST_DATABASE_URL required for PostgreSQL integration tests")
 	}
+	return NewStore(sharedTestPool.Borrow(t, dsn, openSharedTestSession))
+}
+
+func isolatedTestStore(t *testing.T) *Store {
+	t.Helper()
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL required for PostgreSQL integration tests")
+	}
 	ctx := context.Background()
+	adminDSN, err := testdb.FastTestDSN(dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	db, err := frameworkdb.NewDB(ctx, &frameworkdb.Config{
 		Driver:       frameworkdb.DriverPostgreSQL,
-		DSN:          dsn,
+		DSN:          adminDSN,
 		MaxOpenConns: 4,
 		MaxIdleConns: 2,
 	})
@@ -42,16 +136,13 @@ func testStore(t *testing.T) *Store {
 			sqlDB.Close()
 		}
 	})
-	u, err := url.Parse(dsn)
+	scopedDSN, err := testdb.FastTestDSN(dsn, schemaName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := u.Query()
-	q.Set("search_path", schemaName)
-	u.RawQuery = q.Encode()
 	db2, err := frameworkdb.NewDB(ctx, &frameworkdb.Config{
 		Driver:       frameworkdb.DriverPostgreSQL,
-		DSN:          u.String(),
+		DSN:          scopedDSN,
 		MaxOpenConns: 4,
 		MaxIdleConns: 2,
 	})
@@ -109,6 +200,7 @@ func databaseNow(t *testing.T, store *Store) time.Time {
 }
 
 func TestAcquireReplay(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	in := AcquireInput{
@@ -136,6 +228,7 @@ func TestAcquireReplay(t *testing.T) {
 }
 
 func TestRenewMonotonic(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	in := AcquireInput{
@@ -198,6 +291,7 @@ func TestRenewMonotonic(t *testing.T) {
 }
 
 func TestOperationReceiptIdempotent(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	in := AcquireInput{
@@ -265,6 +359,7 @@ func TestOperationReceiptIdempotent(t *testing.T) {
 }
 
 func TestReleaseClosesLease(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	in := AcquireInput{
@@ -312,6 +407,7 @@ func TestReleaseClosesLease(t *testing.T) {
 }
 
 func TestRunAuthorizationClampsAndBlocksStaleWorker(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 
@@ -429,6 +525,7 @@ func TestRunAuthorizationClampsAndBlocksStaleWorker(t *testing.T) {
 }
 
 func TestCompletedRunAllowsPostRunEvaluationOperation(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 
@@ -544,6 +641,7 @@ func createEvaluationBinding(t *testing.T, store *Store, lease *Lease, owner, co
 }
 
 func TestParseExecdOutput(t *testing.T) {
+	t.Parallel()
 	intPtr := func(v int) *int { return &v }
 	cases := []struct {
 		name     string

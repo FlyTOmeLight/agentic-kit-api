@@ -12,6 +12,7 @@ import (
 )
 
 func TestGoalIterationRequiresSavedWorkspace(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{
 		"saved", "idle", "saving", "released without checkpoint", "old epoch", "wrong profile", "lost", "ambiguous", "outside workspace",
 	} {
@@ -135,6 +136,7 @@ func TestGoalIterationRequiresSavedWorkspace(t *testing.T) {
 }
 
 func TestGoalIterationIgnoresUnboundPreparingFromPriorEpoch(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := t.Context()
 	session, cfg := testConversation(t, s, Spec{MaxTurns: 5})

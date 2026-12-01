@@ -13,6 +13,7 @@ import (
 
 // Bypass Store validation so these tests exercise the database constraints.
 func TestModelConstraints(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	run := createRun(t, s)
 	step := table.Step{RunID: run.ID, StepID: "step", InputHash: "hash", Policy: ReadOnly, Status: "Started"}
@@ -80,6 +81,7 @@ func TestModelConstraints(t *testing.T) {
 }
 
 func TestModelSessionAndRequestUniqueness(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	for _, status := range []Status{Queued, Running, WaitingClarification, NeedsReview, Completed, Failed, Canceled} {
 		t.Run(string(status), func(t *testing.T) {
@@ -122,6 +124,7 @@ func TestModelSessionAndRequestUniqueness(t *testing.T) {
 }
 
 func TestModelDatabaseDefaults(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	id := NewID()
 	// A map leaves omitted fields to PostgreSQL instead of GORM's struct defaults.

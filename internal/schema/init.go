@@ -15,7 +15,7 @@ import (
 // the same schema; concurrent initializers are serialized by an advisory lock.
 func Init(ctx context.Context, db *gorm.DB) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(7412101)").Error; err != nil {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(7412101, hashtext(coalesce(current_schema(), '')))").Error; err != nil {
 			return err
 		}
 		if err := tx.AutoMigrate(

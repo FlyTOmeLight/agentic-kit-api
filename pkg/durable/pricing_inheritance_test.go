@@ -117,6 +117,7 @@ func assertPricing(
 }
 
 func TestPricingSnapshotJSONBRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, test := range pricingSnapshotCases() {
 		t.Run(test.name, func(t *testing.T) {
 			store := testStore(t)
@@ -210,6 +211,7 @@ func failedPricingGoalIteration(
 }
 
 func TestGoalIterationInheritsPricing(t *testing.T) {
+	t.Parallel()
 	for _, test := range pricingSnapshotCases() {
 		t.Run(test.name, func(t *testing.T) {
 			store := testStore(t)
@@ -232,6 +234,7 @@ func TestGoalIterationInheritsPricing(t *testing.T) {
 }
 
 func TestSpawnChildRunInheritsPricing(t *testing.T) {
+	t.Parallel()
 	for _, test := range pricingSnapshotCases() {
 		t.Run(test.name, func(t *testing.T) {
 			store := testStore(t)

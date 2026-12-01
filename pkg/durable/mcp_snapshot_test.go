@@ -9,6 +9,7 @@ import (
 )
 
 func TestMCPServersFreezeOnSubmissionAndInheritInChild(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []execution.SubmitKind{execution.SubmitChat, execution.SubmitApplication} {
 		t.Run(string(kind), func(t *testing.T) {
 			store := testStore(t)

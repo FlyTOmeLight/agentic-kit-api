@@ -11,6 +11,7 @@ import (
 )
 
 func TestAcquireRestoreSource(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	checkpoint := fmt.Sprintf("sha256:%064x:%064x", 1, 2)
@@ -90,6 +91,7 @@ func TestAcquireRestoreSource(t *testing.T) {
 }
 
 func TestPendingReconciliationIncludesStoppedSave(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	now := time.Now()
 	sandbox := Sandbox{
@@ -106,6 +108,7 @@ func TestPendingReconciliationIncludesStoppedSave(t *testing.T) {
 }
 
 func TestSaveRejectsIncompleteRestore(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	service := NewService(nil, nil)
 	err := service.Save(context.Background(), Sandbox{

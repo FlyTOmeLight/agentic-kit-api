@@ -13,6 +13,7 @@ import (
 )
 
 func TestValidateCheckpointID(t *testing.T) {
+	t.Parallel()
 	valid := "sha256:" + strings.Repeat("a", 64) + ":" + strings.Repeat("b", 64)
 	if err := validateCheckpointID(valid); err != nil {
 		t.Fatalf("valid checkpoint rejected: %v", err)
@@ -32,6 +33,7 @@ func TestValidateCheckpointID(t *testing.T) {
 }
 
 func TestCheckpointConfigRequiresExactlyOneStore(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []CheckpointConfig{
 		{Image: "saver:test", StoreHostPath: "/checkpoints"},
 		{Image: "saver:test", StorePVC: "checkpoint-store"},
@@ -52,6 +54,7 @@ func TestCheckpointConfigRequiresExactlyOneStore(t *testing.T) {
 }
 
 func TestCheckpointManifestUsesConfiguredStore(t *testing.T) {
+	t.Parallel()
 	sandbox := Sandbox{ID: "sandbox", Generation: 2}
 	for _, test := range []struct {
 		cfg  CheckpointConfig
@@ -79,6 +82,7 @@ func TestCheckpointManifestUsesConfiguredStore(t *testing.T) {
 }
 
 func TestSaveRequiresStoppedBlockedSandbox(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	in := AcquireInput{
@@ -136,6 +140,7 @@ func TestSaveRequiresStoppedBlockedSandbox(t *testing.T) {
 }
 
 func TestConfirmRequiredSaveAcceptsLayerfsCheckpoint(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	in := AcquireInput{
@@ -190,6 +195,7 @@ func TestConfirmRequiredSaveAcceptsLayerfsCheckpoint(t *testing.T) {
 }
 
 func TestSaveWaitsForConcurrentSaver(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	now := time.Now()
 	sandbox := Sandbox{
@@ -217,6 +223,7 @@ func TestSaveWaitsForConcurrentSaver(t *testing.T) {
 }
 
 func TestCheckpointRetryRollsAttempt(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	now := time.Now()

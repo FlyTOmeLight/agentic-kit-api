@@ -64,6 +64,7 @@ func usageEvents(t *testing.T, s *Store, runID string) []Event {
 }
 
 func TestUsageBudgetBlocksAtThresholdAndStaysBlocked(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{MaxTokens: 10})
@@ -134,6 +135,7 @@ func TestUsageBudgetBlocksAtThresholdAndStaysBlocked(t *testing.T) {
 }
 
 func TestRecordUsageAggregatesForNonActiveGoal(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{MaxTokens: 10})
@@ -164,6 +166,7 @@ func TestRecordUsageAggregatesForNonActiveGoal(t *testing.T) {
 }
 
 func TestRecordUsageKnownZeroTokens(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{MaxTokens: 10})
@@ -206,6 +209,7 @@ func TestRecordUsageKnownZeroTokens(t *testing.T) {
 }
 
 func TestRecordUsageReplayIsIdempotent(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{MaxTokens: 100})
@@ -259,6 +263,7 @@ func TestRecordUsageReplayIsIdempotent(t *testing.T) {
 }
 
 func TestRecordUsageRejectsOldLease(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{MaxTokens: 100})
@@ -309,6 +314,7 @@ func TestRecordUsageRejectsOldLease(t *testing.T) {
 }
 
 func TestRecordUsageAfterTerminalDoesNotChargeTwice(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{MaxTokens: 100})
@@ -361,6 +367,7 @@ func TestRecordUsageAfterTerminalDoesNotChargeTwice(t *testing.T) {
 }
 
 func TestCheckUsageBudgetWithoutGoal(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	run := createRun(t, s)
 	claimed := claim(t, s, "worker")
@@ -373,6 +380,7 @@ func TestCheckUsageBudgetWithoutGoal(t *testing.T) {
 }
 
 func TestRecordUsageWithCost(t *testing.T) {
+	t.Parallel()
 	for _, cost := range []float64{0, 0.25, 0.5, 0.75} {
 		t.Run(fmt.Sprintf("cost-%g", cost), func(t *testing.T) {
 			store := testStore(t)
@@ -454,6 +462,7 @@ func waitUsageBlockedBy(t *testing.T, ctx context.Context, s *Store, blockerPID 
 }
 
 func TestRecordUsageAndSteerGoalLockOrder(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -484,6 +493,9 @@ func TestRecordUsageAndSteerGoalLockOrder(t *testing.T) {
 	if _, err = sqlConn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, barrierKey); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		_ = s.db.Exec(`DROP TRIGGER IF EXISTS usage_lock_barrier ON durable_run; DROP FUNCTION IF EXISTS usage_lock_barrier()`).Error
+	})
 	if err = s.db.WithContext(ctx).Exec(`
 		CREATE FUNCTION usage_lock_barrier() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
@@ -563,6 +575,7 @@ func TestRecordUsageAndSteerGoalLockOrder(t *testing.T) {
 }
 
 func TestRecordUsageRechecksGoalBinding(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"replace", "detach", "attach"} {
 		t.Run(change, func(t *testing.T) {
 			s := testStore(t)
@@ -674,6 +687,7 @@ func TestRecordUsageRechecksGoalBinding(t *testing.T) {
 }
 
 func TestRecordUsageWithCostRejectsInvalidUsage(t *testing.T) {
+	t.Parallel()
 	store := &Store{}
 	for _, cost := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
 		if err := store.RecordUsageWithCost(
@@ -708,6 +722,7 @@ func TestRecordUsageWithCostRejectsInvalidUsage(t *testing.T) {
 }
 
 func TestParentAndChildUsageChargesSharedGoalConcurrently(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	parent := createRun(t, s)

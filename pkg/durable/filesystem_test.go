@@ -10,6 +10,7 @@ import (
 )
 
 func TestFilesystemBindingIsFrozenAndRequired(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	config := AgentConfig{

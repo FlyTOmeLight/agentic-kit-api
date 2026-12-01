@@ -12,6 +12,7 @@ import (
 )
 
 func TestDeferPreservesAttemptBudget(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := t.Context()
 	session, cfg := testConversation(t, s, Spec{MaxTurns: 5})
@@ -80,6 +81,7 @@ func TestDeferPreservesAttemptBudget(t *testing.T) {
 }
 
 func TestDeferFailsAtDeadline(t *testing.T) {
+	t.Parallel()
 	for _, delay := range []time.Duration{0, time.Minute} {
 		t.Run(delay.String(), func(t *testing.T) {
 			s := testStore(t)

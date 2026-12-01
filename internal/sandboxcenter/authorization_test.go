@@ -11,6 +11,7 @@ import (
 )
 
 func TestAcquireRequiresRunClaim(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	in := AcquireInput{
@@ -70,6 +71,7 @@ func operationLease(t *testing.T, store *Store) *Lease {
 }
 
 func TestDispatchRechecksAuthority(t *testing.T) {
+	t.Parallel()
 	for _, mutation := range []string{
 		"UPDATE durable_run SET epoch = epoch + 1, worker_id = 'other'",
 		"UPDATE durable_run SET status = 'Completed', worker_id = '', lease_until = NULL",
@@ -114,6 +116,7 @@ func TestDispatchRechecksAuthority(t *testing.T) {
 }
 
 func TestDispatchHasSingleWinner(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	lease := operationLease(t, store)
 	ctx := context.Background()
@@ -148,6 +151,7 @@ func TestDispatchHasSingleWinner(t *testing.T) {
 }
 
 func TestCompletedRunOnlyAllowsBoundEvaluation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		mutation string
@@ -288,6 +292,7 @@ func TestCompletedRunOnlyAllowsBoundEvaluation(t *testing.T) {
 }
 
 func TestCompletedRunEvaluationRenewal(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		mutation string
@@ -371,6 +376,7 @@ func TestCompletedRunEvaluationRenewal(t *testing.T) {
 }
 
 func TestCompletedEvaluationRenewsWithinDeadline(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		mutation   string
@@ -487,7 +493,8 @@ func TestCompletedEvaluationRenewsWithinDeadline(t *testing.T) {
 }
 
 func TestEvaluationAuthorizationPreservesDatabaseError(t *testing.T) {
-	store := testStore(t)
+	t.Parallel()
+	store := isolatedTestStore(t)
 	ctx := context.Background()
 	lease := operationLease(t, store)
 	createEvaluationBinding(t, store, lease, "owner", "true")
@@ -523,6 +530,7 @@ func TestEvaluationAuthorizationPreservesDatabaseError(t *testing.T) {
 }
 
 func TestCompletedEvaluationRejectsExpiredRenewalDeadline(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	lease := operationLease(t, store)

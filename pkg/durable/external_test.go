@@ -8,6 +8,7 @@ import (
 )
 
 func TestExternalWaitAndCallbackResumesRun(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	r := createRun(t, s)
@@ -115,6 +116,7 @@ func TestExternalWaitAndCallbackResumesRun(t *testing.T) {
 }
 
 func TestSupplyExternalResultByRunIDUsesStoredOwner(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	r := createRun(t, s)

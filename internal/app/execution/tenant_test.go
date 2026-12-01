@@ -4,13 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/client"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/testdb"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
@@ -74,43 +76,64 @@ func TestSubmitApplicationRejectsMismatchedTenantScope(t *testing.T) {
 	}
 }
 
+var sharedTestSchema testdb.SharedSchema[*durable.Store]
+
+func TestMain(m *testing.M) {
+	os.Exit(runWithSharedTestStore(m))
+}
+
+func runWithSharedTestStore(m *testing.M) int {
+	defer sharedTestSchema.Cleanup()
+	return m.Run()
+}
+
+func openSharedTestStore(ctx context.Context, dsn string) (*durable.Store, *gorm.DB, func(), error) {
+	var admin, store *durable.Store
+	var schema string
+	cleanup := func() {
+		if store != nil {
+			store.Close()
+		}
+		if admin != nil {
+			if schema != "" {
+				_ = admin.DB().Exec(`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`).Error
+			}
+			admin.Close()
+		}
+	}
+	adminDSN, err := testdb.FastTestDSN(dsn, "")
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	admin, err = durable.Open(ctx, adminDSN)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	schema = "test_" + durable.NewID()
+	if err := admin.DB().Exec(`CREATE SCHEMA ` + schema).Error; err != nil {
+		return nil, nil, cleanup, err
+	}
+	scopedDSN, err := testdb.FastTestDSN(dsn, schema)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	store, err = durable.Open(ctx, scopedDSN)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	if err := store.InitSchema(ctx); err != nil {
+		return nil, nil, cleanup, err
+	}
+	return store, store.DB(), cleanup, nil
+}
+
 func tenantTestStore(t *testing.T) *durable.Store {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("TEST_DATABASE_URL required for PostgreSQL integration tests")
 	}
-	ctx := context.Background()
-	admin, err := durable.Open(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(admin.Close)
-	schema := "test_" + durable.NewID()
-	if err := admin.DB().Exec(`CREATE SCHEMA ` + schema).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := admin.DB().Exec(`DROP SCHEMA ` + schema + ` CASCADE`).Error; err != nil {
-			t.Error(err)
-		}
-	})
-	scopedDSN, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	query := scopedDSN.Query()
-	query.Set("search_path", schema)
-	scopedDSN.RawQuery = query.Encode()
-	store, err := durable.Open(ctx, scopedDSN.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(store.Close)
-	if err := store.InitSchema(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return store
+	return sharedTestSchema.Reset(t, dsn, openSharedTestStore)
 }
 
 type tenantArtifactStore struct {

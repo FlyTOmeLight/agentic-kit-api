@@ -15,6 +15,7 @@ import (
 )
 
 func TestFreezeContextDefaultAndModelWindowBudgets(t *testing.T) {
+	t.Parallel()
 	defaultSnap, err := freezeContextWithoutRecall(execution.Spec{
 		SystemPrompt: "you are helpful",
 		Query:        "hello",
@@ -72,6 +73,7 @@ func TestFreezeContextDefaultAndModelWindowBudgets(t *testing.T) {
 }
 
 func TestFreezeContextRejectsPreflightBudgetExceeded(t *testing.T) {
+	t.Parallel()
 	maxTokens := 800
 	_, err := freezeContextWithoutRecall(execution.Spec{
 		SystemPrompt: strings.Repeat("system instruction ", 30),
@@ -88,6 +90,7 @@ func TestFreezeContextRejectsPreflightBudgetExceeded(t *testing.T) {
 }
 
 func TestSubmitBudgetFailureLeavesNoRunOrMessages(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	maxTokens := 100
@@ -127,6 +130,7 @@ func TestSubmitBudgetFailureLeavesNoRunOrMessages(t *testing.T) {
 }
 
 func TestHistoryToolIDsAreScopedByRun(t *testing.T) {
+	t.Parallel()
 	messages := []execution.Message{
 		{Role: "user", Content: "question"},
 		{Role: "assistant", ToolCalls: []execution.ToolCall{{ID: "turn_1_tool_0", Name: "read"}}},

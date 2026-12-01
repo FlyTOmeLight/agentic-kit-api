@@ -13,6 +13,7 @@ import (
 )
 
 func TestPublishedSnapshotsAndConversationHistory(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, cfg := testConversation(t, s, Spec{SystemPrompt: "version one", MaxTurns: 5})
@@ -136,6 +137,7 @@ func TestPublishedSnapshotsAndConversationHistory(t *testing.T) {
 }
 
 func TestConcurrentPublishAndSubmit(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, cfg := testConversation(t, s, Spec{})
@@ -208,6 +210,7 @@ func TestConcurrentPublishAndSubmit(t *testing.T) {
 }
 
 func TestConversationHistoryKeepsCompleteTurnsOnly(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, cfg := testConversation(t, s, Spec{SystemPrompt: "system"})
@@ -296,6 +299,7 @@ func TestConversationHistoryKeepsCompleteTurnsOnly(t *testing.T) {
 }
 
 func TestConversationOwnership(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, cfg := testConversation(t, s, Spec{})
@@ -348,9 +352,13 @@ func TestConversationOwnership(t *testing.T) {
 }
 
 func TestMessageAndRunRollbackTogether(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, cfg := testConversation(t, s, Spec{})
+	t.Cleanup(func() {
+		_ = s.db.Exec(`DROP TRIGGER IF EXISTS reject_message ON agent_message; DROP FUNCTION IF EXISTS reject_message()`).Error
+	})
 	err := s.db.Exec(
 		`CREATE FUNCTION reject_message() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END; $$; CREATE TRIGGER reject_message BEFORE INSERT ON agent_message FOR EACH ROW EXECUTE FUNCTION reject_message()`,
 	).Error

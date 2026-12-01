@@ -10,6 +10,7 @@ import (
 )
 
 func TestEvaluationDispatchFencesExpiredClaim(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	lease := operationLease(t, store)
 	createEvaluationBinding(t, store, lease, "owner", "true")

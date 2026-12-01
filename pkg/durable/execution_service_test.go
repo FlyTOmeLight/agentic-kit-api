@@ -14,6 +14,7 @@ import (
 )
 
 func TestToolExecutionDoesNotRequireProject(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		tools      []ToolSpec
@@ -95,6 +96,7 @@ func TestToolExecutionDoesNotRequireProject(t *testing.T) {
 }
 
 func TestApplicationExecutionSnapshotAndFencing(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	cfg := AgentConfig{
@@ -160,6 +162,7 @@ func TestApplicationExecutionSnapshotAndFencing(t *testing.T) {
 }
 
 func TestCheckExecutionLeaseEnforcesDeadline(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	createRun(t, s)
@@ -185,6 +188,7 @@ func TestCheckExecutionLeaseEnforcesDeadline(t *testing.T) {
 }
 
 func TestAuthorizeExecutionBoundsAndWorkerCheck(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	createRun(t, s)

@@ -29,6 +29,7 @@ func completedRunForGoal(t *testing.T, s *Store, goalID string) *Run {
 }
 
 func TestEvaluationGatesGoalCompletion(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -100,6 +101,7 @@ func TestEvaluationGatesGoalCompletion(t *testing.T) {
 }
 
 func TestEvaluationErrorIsNotAStall(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -123,6 +125,7 @@ func TestEvaluationErrorIsNotAStall(t *testing.T) {
 }
 
 func TestEvaluationRequiresBoundRun(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})

@@ -27,6 +27,7 @@ func getGoalStatus(t *testing.T, s *Store, goalID string) GoalStatus {
 }
 
 func TestBoundaryBlockBlocksRunAndGoal(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{})
@@ -89,6 +90,7 @@ func TestBoundaryBlockBlocksRunAndGoal(t *testing.T) {
 }
 
 func TestBoundaryBlockRejectsInvalidCombination(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{})
@@ -125,6 +127,7 @@ func TestBoundaryBlockRejectsInvalidCombination(t *testing.T) {
 }
 
 func TestBoundaryBlockStaleLeaseKeepsReplacement(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{})
@@ -162,9 +165,13 @@ func TestBoundaryBlockStaleLeaseKeepsReplacement(t *testing.T) {
 }
 
 func TestBoundaryBlockEventFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{})
+	t.Cleanup(func() {
+		_ = s.db.Exec(`DROP TRIGGER IF EXISTS reject_run_blocked ON durable_event; DROP FUNCTION IF EXISTS reject_run_blocked()`).Error
+	})
 	if err := s.db.Exec(`CREATE FUNCTION reject_run_blocked() RETURNS trigger AS $$
 BEGIN
   IF NEW.kind = 'RunBlocked' THEN
@@ -205,6 +212,7 @@ FOR EACH ROW EXECUTE FUNCTION reject_run_blocked()`).Error; err != nil {
 }
 
 func TestBoundaryBlockChildRunBlocksBoundGoal(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	parent, goal := claimedRunWithGoal(t, s, BudgetSpec{})
@@ -246,6 +254,7 @@ func TestBoundaryBlockChildRunBlocksBoundGoal(t *testing.T) {
 }
 
 func TestBoundaryBlockConcurrentWithUsage(t *testing.T) {
+	t.Parallel()
 	for i := 0; i < 4; i++ {
 		t.Run(fmt.Sprintf("round-%d", i), func(t *testing.T) {
 			s := testStore(t)
@@ -309,6 +318,7 @@ func TestBoundaryBlockConcurrentWithUsage(t *testing.T) {
 }
 
 func TestBoundaryBlockTenantIsolation(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, s, BudgetSpec{})

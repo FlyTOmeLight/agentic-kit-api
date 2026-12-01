@@ -8,6 +8,7 @@ import (
 )
 
 func TestUnblockChildRequiresGoalResume(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	parent, goal := claimedRunWithGoal(t, store, BudgetSpec{MaxTokens: 100})

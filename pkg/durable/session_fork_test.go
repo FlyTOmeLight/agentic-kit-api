@@ -18,6 +18,7 @@ import (
 )
 
 func TestForkSessionHistoryCompactionAndMultiLevel(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := t.Context()
 	source, cfg := testConversation(t, s, Spec{MaxTurns: 5})
@@ -189,6 +190,7 @@ func TestForkSessionHistoryCompactionAndMultiLevel(t *testing.T) {
 }
 
 func TestForkSessionRejectsInterleavedBlockedRunChildAndCrossProject(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	scopedCtx := access.WithScope(t.Context(), access.Scope{TenantID: "tenant-a", ProjectID: "proj-a"})
 	cfg := agent.AgentConfig{
@@ -418,6 +420,7 @@ func TestForkSessionRejectsInterleavedBlockedRunChildAndCrossProject(t *testing.
 }
 
 func TestForkSessionWorkspaceCheckpointAndAutoBind(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := access.WithScope(t.Context(), access.Scope{TenantID: "tenant-ws", ProjectID: "proj-ws"})
 	cfg := agent.AgentConfig{
@@ -778,6 +781,7 @@ func TestForkSessionWorkspaceCheckpointAndAutoBind(t *testing.T) {
 }
 
 func TestForkSessionInterleavedCompactedByLaterRunAndDefaultCutoff(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := access.WithScope(t.Context(), access.Scope{TenantID: "tenant", ProjectID: "proj-1"})
 	otherProjCtx := access.WithScope(t.Context(), access.Scope{TenantID: "tenant", ProjectID: "proj-2"})
@@ -1086,6 +1090,7 @@ func completeTemporarySandboxRun(
 }
 
 func TestEmptyForkKeepsTemporaryIdleWorkspace(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	submit := temporarySandboxSubmission(t, s)
 	source := submit("", 300)
@@ -1105,6 +1110,7 @@ func TestEmptyForkKeepsTemporaryIdleWorkspace(t *testing.T) {
 }
 
 func TestForkRejectsOverwrittenTemporaryWorkspaceAfterDestruction(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name              string
 		reused            bool

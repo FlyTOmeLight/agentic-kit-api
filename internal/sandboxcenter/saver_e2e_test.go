@@ -14,6 +14,7 @@ import (
 )
 
 func TestRequiredSaveLayerfsE2E(t *testing.T) {
+	t.Parallel()
 	cluster := os.Getenv("SANDBOX_E2E_K8S_CONTEXT")
 	if cluster == "" {
 		t.Skip("SANDBOX_E2E_K8S_CONTEXT required")

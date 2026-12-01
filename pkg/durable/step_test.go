@@ -7,6 +7,7 @@ import (
 )
 
 func TestBeginStepOutcomes(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	createRun(t, s)

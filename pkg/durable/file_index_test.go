@@ -16,6 +16,7 @@ import (
 )
 
 func TestFinishStepWithArtifactsAndCompactedSessionFileIndex(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := t.Context()
 	session, cfg := testConversation(t, s, Spec{MaxTurns: 5})
@@ -88,6 +89,9 @@ func TestFinishStepWithArtifactsAndCompactedSessionFileIndex(t *testing.T) {
 		t.Fatalf("invalid artifact error = %v", err)
 	}
 
+	t.Cleanup(func() {
+		_ = s.DB().Exec("ALTER TABLE agent_message DROP CONSTRAINT IF EXISTS reject_tool_for_test").Error
+	})
 	if err := s.DB().
 		Exec("ALTER TABLE agent_message ADD CONSTRAINT reject_tool_for_test CHECK (kind <> 'Tool')").
 		Error; err != nil {
@@ -186,6 +190,7 @@ func TestFinishStepWithArtifactsAndCompactedSessionFileIndex(t *testing.T) {
 }
 
 func TestGoalIterationKeepsFilesFromOnlyTheRestoredSandboxChain(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := t.Context()
 	session, cfg := testConversation(t, s, Spec{MaxTurns: 5})
@@ -385,6 +390,7 @@ func TestGoalIterationKeepsFilesFromOnlyTheRestoredSandboxChain(t *testing.T) {
 }
 
 func TestChildRunStartsWithoutParentAttachmentsOrIndex(t *testing.T) {
+	t.Parallel()
 	for _, await := range []bool{false, true} {
 		t.Run(fmt.Sprintf("await=%v", await), func(t *testing.T) {
 			s := testStore(t)
@@ -461,6 +467,7 @@ func TestChildRunStartsWithoutParentAttachmentsOrIndex(t *testing.T) {
 }
 
 func TestSessionFileIndexDeduplicatesAndLimitsAIOFiles(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := t.Context()
 	cfg := fixtureConfig(Spec{MaxTurns: 3})
@@ -527,6 +534,7 @@ func TestSessionFileIndexDeduplicatesAndLimitsAIOFiles(t *testing.T) {
 }
 
 func TestTemporaryIdleFileIndexRequiresReuseEnabled(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := t.Context()
 	submit := temporarySandboxSubmission(t, s)

@@ -22,6 +22,7 @@ func pendingEvaluation(t *testing.T, store *Store) (*Goal, *Run) {
 }
 
 func TestEvaluationClaimTakeoverFencesOldWorker(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	goal, original := pendingEvaluation(t, store)
@@ -132,6 +133,7 @@ func TestEvaluationClaimTakeoverFencesOldWorker(t *testing.T) {
 }
 
 func TestEvaluationClaimEligibility(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		mutate func(*Store, *Goal, *Run) error

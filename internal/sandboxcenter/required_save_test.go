@@ -8,6 +8,7 @@ import (
 )
 
 func TestRequiredSaveBlocksReleaseAndExpiry(t *testing.T) {
+	t.Parallel()
 	for _, expired := range []bool{false, true} {
 		name := "release"
 		if expired {
@@ -192,6 +193,7 @@ func TestRequiredSaveBlocksReleaseAndExpiry(t *testing.T) {
 }
 
 func TestExpiryRechecksRenewedLease(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	in := AcquireInput{

@@ -25,6 +25,7 @@ func parkDispatch(t *testing.T, store *Store, run *Run) {
 }
 
 func TestUnblockResumesAndAudits(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	run, goal := claimedRunWithGoal(t, store, BudgetSpec{MaxTokens: 100})
@@ -106,6 +107,7 @@ func TestUnblockResumesAndAudits(t *testing.T) {
 }
 
 func TestUnblockRejectsWithoutMutation(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		change map[string]any
@@ -198,6 +200,7 @@ func TestUnblockRejectsWithoutMutation(t *testing.T) {
 }
 
 func TestUnblockBusySessionAndRollback(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"busy", "locked session", "event failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			store := testStore(t)
@@ -223,6 +226,9 @@ func TestUnblockBusySessionAndRollback(t *testing.T) {
 				}
 			case "event failure":
 				want = nil
+				t.Cleanup(func() {
+					_ = store.db.Exec(`ALTER TABLE durable_event DROP CONSTRAINT IF EXISTS reject_unblock`).Error
+				})
 				if err := store.db.Exec(
 					`ALTER TABLE durable_event ADD CONSTRAINT reject_unblock CHECK (kind <> 'RunUnblocked')`,
 				).Error; err != nil {
@@ -245,6 +251,7 @@ func TestUnblockBusySessionAndRollback(t *testing.T) {
 }
 
 func TestUnblockConcurrentSingleWinner(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

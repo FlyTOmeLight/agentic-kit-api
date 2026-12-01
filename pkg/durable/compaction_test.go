@@ -32,6 +32,7 @@ func compactionBatch(t *testing.T, store *Store, lease Lease, ids ...string) {
 }
 
 func TestCompactionBoundaryAndAudit(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	run := createRun(t, store)
@@ -100,11 +101,15 @@ func TestCompactionBoundaryAndAudit(t *testing.T) {
 }
 
 func TestCompactionRollsBackWithEvent(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	run := createRun(t, store)
 	claimed := claim(t, store, "worker")
 	compactionBatch(t, store, claimed.Lease(), "a")
+	t.Cleanup(func() {
+		_ = store.DB().Exec(`ALTER TABLE durable_event DROP CONSTRAINT IF EXISTS reject_compaction`).Error
+	})
 	if err := store.DB().
 		Exec(`ALTER TABLE durable_event ADD CONSTRAINT reject_compaction CHECK (kind <> 'RunCompacted')`).
 		Error; err != nil {
@@ -129,6 +134,7 @@ func TestCompactionRollsBackWithEvent(t *testing.T) {
 }
 
 func TestCompactionContextIncludesEntireRunOnly(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	previous := createRun(t, store)

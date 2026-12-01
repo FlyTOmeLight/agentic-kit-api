@@ -26,6 +26,7 @@ func setRunTenant(t *testing.T, store *Store, run *Run, tenant, project string) 
 }
 
 func TestTenantRunAndGoalIsolation(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	workerCtx := context.Background()
 	scopeA := access.Scope{TenantID: "tenant-a", ProjectID: "project-a"}
@@ -109,6 +110,7 @@ func TestTenantRunAndGoalIsolation(t *testing.T) {
 }
 
 func TestTenantSupplyResultIsolation(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []InteractionKind{InteractionClarification, InteractionReview} {
 		t.Run(string(kind), func(t *testing.T) {
 			store := testStore(t)
@@ -212,6 +214,7 @@ func TestTenantSupplyResultIsolation(t *testing.T) {
 }
 
 func TestTenantSupplyExternalResultIsolation(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctxA := access.WithScope(context.Background(), access.Scope{TenantID: "tenant-a"})
 	ctxB := access.WithScope(context.Background(), access.Scope{TenantID: "tenant-b"})
@@ -340,6 +343,7 @@ func TestTenantSupplyExternalResultIsolation(t *testing.T) {
 }
 
 func TestTenantGoalIterationInheritance(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	goalA, runA := failedGoalIteration(t, store)
 	goalB, runB := failedGoalIteration(t, store)
@@ -392,6 +396,7 @@ func TestTenantGoalIterationInheritance(t *testing.T) {
 }
 
 func TestTenantGoalIterationRejectsMismatchedRun(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	_, previous := failedGoalIteration(t, store)
 	if err := store.db.Model(&table.Run{}).Where("id = ?", previous.ID).
@@ -404,6 +409,7 @@ func TestTenantGoalIterationRejectsMismatchedRun(t *testing.T) {
 }
 
 func TestTenantSubtaskInheritance(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	parent := createRun(t, store)

@@ -22,6 +22,7 @@ func newTestGoal(sessionID, key, objective string) Goal {
 }
 
 func TestCreateGoalIdempotent(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -57,6 +58,7 @@ func TestCreateGoalIdempotent(t *testing.T) {
 }
 
 func TestSubmitRejectsPausedGoalBind(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, cfg := testConversation(t, s, Spec{MaxTurns: 5})
@@ -110,6 +112,7 @@ func TestSubmitRejectsPausedGoalBind(t *testing.T) {
 }
 
 func TestStallMarkDetectsNoProgress(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -176,6 +179,7 @@ func TestStallMarkDetectsNoProgress(t *testing.T) {
 }
 
 func TestGetGoal(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -199,6 +203,7 @@ func TestGetGoal(t *testing.T) {
 }
 
 func TestListGoals(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -225,6 +230,7 @@ func TestListGoals(t *testing.T) {
 }
 
 func TestTransitionGoal(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -254,6 +260,7 @@ func TestTransitionGoal(t *testing.T) {
 }
 
 func TestBindGoalToRun(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -275,6 +282,7 @@ func TestBindGoalToRun(t *testing.T) {
 }
 
 func TestCheckGoalProgressCompletesOnSuccess(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -307,6 +315,7 @@ func TestCheckGoalProgressCompletesOnSuccess(t *testing.T) {
 }
 
 func TestCheckGoalProgressStallBlocks(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -346,6 +355,7 @@ func TestCheckGoalProgressStallBlocks(t *testing.T) {
 }
 
 func TestCheckGoalProgressBudgetExceeded(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
@@ -403,6 +413,7 @@ func TestCheckGoalProgressBudgetExceeded(t *testing.T) {
 }
 
 func TestSteerGoalAndTakePendingSteer(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})

@@ -10,6 +10,7 @@ import (
 )
 
 func TestSaveState(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	r := createRun(t, s)
@@ -69,6 +70,7 @@ func TestSaveState(t *testing.T) {
 }
 
 func TestSaveStateTenantIsolation(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	r := createRun(t, s)

@@ -67,6 +67,7 @@ func failedGoalIteration(t *testing.T, store *Store) (*Goal, *Run) {
 }
 
 func TestGoalIterationConcurrentAndFrozen(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	goal, previous := failedGoalIteration(t, store)
 	ctx := context.Background()
@@ -163,6 +164,7 @@ func TestGoalIterationBlocksWhenBrowserDisabled(t *testing.T) {
 }
 
 func TestGoalIterationEligibility(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		mutate func(*Store, *Goal, *Run) error
@@ -221,6 +223,7 @@ func TestGoalIterationEligibility(t *testing.T) {
 }
 
 func TestGoalIterationBlocksAtLimits(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		mutate func(*Store, *Goal, *Run) error
@@ -277,8 +280,12 @@ func TestGoalIterationBlocksAtLimits(t *testing.T) {
 }
 
 func TestGoalIterationRollsBackWithEvent(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	goal, previous := failedGoalIteration(t, store)
+	t.Cleanup(func() {
+		_ = store.db.Exec(`ALTER TABLE durable_event DROP CONSTRAINT IF EXISTS injected_iteration_failure`).Error
+	})
 	if err := store.db.Exec(
 		`ALTER TABLE durable_event ADD CONSTRAINT injected_iteration_failure CHECK (kind <> 'GoalIterationQueued')`,
 	).Error; err != nil {

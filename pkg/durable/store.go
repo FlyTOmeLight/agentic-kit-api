@@ -6,6 +6,7 @@ import (
 	"time"
 
 	frameworkdb "github.com/FlyTOmeLight/server-go/db"
+	_ "github.com/FlyTOmeLight/server-go/db/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 

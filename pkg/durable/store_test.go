@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"reflect"
 	"sync"
@@ -14,7 +13,59 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/testdb"
 )
+
+var sharedTestPool = testdb.NewSchemaPool[*Store](testdb.DefaultPoolSize())
+
+func TestMain(m *testing.M) {
+	os.Exit(runWithSharedTestStore(m))
+}
+
+func runWithSharedTestStore(m *testing.M) int {
+	defer sharedTestPool.Cleanup()
+	return m.Run()
+}
+
+func openSharedTestStore(ctx context.Context, dsn string) (*Store, *gorm.DB, func(), error) {
+	var admin, s *Store
+	var schema string
+	cleanup := func() {
+		if s != nil {
+			s.Close()
+		}
+		if admin != nil {
+			if schema != "" {
+				_ = admin.db.Exec(`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`).Error
+			}
+			admin.Close()
+		}
+	}
+	adminDSN, err := testdb.FastTestDSN(dsn, "")
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	admin, err = Open(ctx, adminDSN)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	schema = "test_" + NewID()
+	if err = admin.db.WithContext(ctx).Exec(`CREATE SCHEMA ` + schema).Error; err != nil {
+		return nil, nil, cleanup, err
+	}
+	scopedDSN, err := testdb.FastTestDSN(dsn, schema)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	s, err = Open(ctx, scopedDSN)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
+	if err = s.InitSchema(ctx); err != nil {
+		return nil, nil, cleanup, err
+	}
+	return s, s.db, cleanup, nil
+}
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
@@ -22,38 +73,8 @@ func testStore(t *testing.T) *Store {
 	if dsn == "" {
 		t.Skip("TEST_DATABASE_URL required for PostgreSQL integration tests")
 	}
-	ctx := context.Background()
-	admin, err := Open(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := "test_" + NewID()
-	if err = admin.db.WithContext(ctx).Exec(`CREATE SCHEMA ` + schema).Error; err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	s, err := Open(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		s.Close()
-		err := admin.db.WithContext(ctx).Exec(`DROP SCHEMA ` + schema + ` CASCADE`).Error
-		if err != nil {
-			t.Error(err)
-		}
-		admin.Close()
-	})
-	if err = s.InitSchema(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return s
+	s := sharedTestPool.Borrow(t, dsn, openSharedTestStore)
+	return &Store{db: s.db}
 }
 
 func testConversation(t *testing.T, s *Store, spec Spec) (*Session, AgentConfig) {
@@ -81,6 +102,7 @@ func claim(t *testing.T, s *Store, worker string) *Run {
 }
 
 func TestConcurrentClaimAndFence(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	r := createRun(t, s)
@@ -144,6 +166,7 @@ func TestConcurrentClaimAndFence(t *testing.T) {
 }
 
 func TestIdempotencyOwnershipAndCancellation(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	spec := Spec{Query: "hello", MaxTurns: 2}
@@ -197,6 +220,7 @@ func TestIdempotencyOwnershipAndCancellation(t *testing.T) {
 }
 
 func TestUnsafeStepAndHumanResolution(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	createRun(t, s)
@@ -240,11 +264,15 @@ func TestUnsafeStepAndHumanResolution(t *testing.T) {
 }
 
 func TestResultAndEventCommitTogether(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	createRun(t, s)
 	r := claim(t, s, "a")
 	// Force an event insert failure: the state update MUST roll back too.
+	t.Cleanup(func() {
+		_ = s.db.Exec(`DROP TRIGGER IF EXISTS reject_event ON durable_event; DROP FUNCTION IF EXISTS reject_event()`).Error
+	})
 	err := s.db.WithContext(ctx).
 		Exec(`CREATE FUNCTION reject_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END; $$; CREATE TRIGGER reject_event BEFORE INSERT ON durable_event FOR EACH ROW EXECUTE FUNCTION reject_event()`).
 		Error
@@ -269,6 +297,7 @@ func TestResultAndEventCommitTogether(t *testing.T) {
 }
 
 func TestDeadlineAndAttemptLimit(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	r := createRun(t, s)
@@ -289,6 +318,7 @@ func TestDeadlineAndAttemptLimit(t *testing.T) {
 }
 
 func TestSessionHistoryAndSingleActiveRun(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	session, cfg := testConversation(t, s, Spec{})
@@ -326,6 +356,7 @@ func TestSessionHistoryAndSingleActiveRun(t *testing.T) {
 }
 
 func TestJSONRoundTripAndRepeatedSchemaInit(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	temperature := float32(0.3)

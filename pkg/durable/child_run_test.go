@@ -62,6 +62,7 @@ func spawnAtomicChild(t *testing.T, store *Store, parent *Run, req ChildSpawnReq
 }
 
 func TestSpawnChildAndAwaitFrozenModes(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"configured", "self", "legacy"} {
 		t.Run(mode, func(t *testing.T) {
 			store := testStore(t)
@@ -246,6 +247,7 @@ func TestSpawnChildAndAwaitFrozenModes(t *testing.T) {
 }
 
 func TestChildWaitRejectsExternalCallbacks(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	parent := createRun(t, store)
@@ -293,6 +295,7 @@ func TestChildWaitRejectsExternalCallbacks(t *testing.T) {
 }
 
 func TestChildRunAbnormalTerminalPaths(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"child expires", "child attempts exhausted", "final retry", "parent expires"} {
 		t.Run(scenario, func(t *testing.T) {
 			store := testStore(t)
@@ -379,6 +382,7 @@ func childEventCounts(t *testing.T, store *Store, runID string) map[string]int {
 }
 
 func TestChildCompleteAndParentCancelUseSameLockOrder(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	for attempt := range 12 {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -472,6 +476,7 @@ func TestChildCompleteAndParentCancelUseSameLockOrder(t *testing.T) {
 }
 
 func TestChildSpawnUsesGoalDeadline(t *testing.T) {
+	t.Parallel()
 	for _, expired := range []bool{false, true} {
 		store := testStore(t)
 		ctx := context.Background()
@@ -532,6 +537,7 @@ func TestChildSpawnUsesGoalDeadline(t *testing.T) {
 }
 
 func TestGoalIterationWithChildOnlyFilesystem(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	goal, previous := failedGoalIteration(t, store)
 	spec := previous.Spec

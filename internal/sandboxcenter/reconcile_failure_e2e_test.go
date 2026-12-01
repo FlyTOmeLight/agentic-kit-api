@@ -17,6 +17,7 @@ import (
 // re-saves, and a restore stuck in provisioning past the grace window must
 // lose its pod and PVC without ever serving the half-restored workspace.
 func TestReconcileFailurePathsE2E(t *testing.T) {
+	t.Parallel()
 	cluster := os.Getenv("SANDBOX_E2E_K8S_CONTEXT")
 	if cluster == "" {
 		t.Skip("SANDBOX_E2E_K8S_CONTEXT required")

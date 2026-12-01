@@ -10,15 +10,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/FlyTOmeLight/server-go/conf"
 	"github.com/FlyTOmeLight/server-go/constants"
-	frameworkdb "github.com/FlyTOmeLight/server-go/db"
 	serrors "github.com/FlyTOmeLight/server-go/errors"
 	"github.com/FlyTOmeLight/server-go/host"
 	"github.com/FlyTOmeLight/server-go/logger"
@@ -535,42 +532,7 @@ func TestCallbackBodyLimitsAndJSONBinding(t *testing.T) {
 
 func integrationStore(t *testing.T) *durable.Store {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL required")
-	}
-	ctx := context.Background()
-	admin, err := frameworkdb.NewDB(ctx, &frameworkdb.Config{Driver: frameworkdb.DriverPostgreSQL, DSN: dsn})
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := "test_" + durable.NewID()
-	if err = admin.WithContext(ctx).Exec("CREATE SCHEMA " + name).Error; err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", name)
-	u.RawQuery = q.Encode()
-	store, err := durable.Open(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		store.Close()
-		if err := admin.WithContext(ctx).Exec("DROP SCHEMA " + name + " CASCADE").Error; err != nil {
-			t.Error(err)
-		}
-		pool, _ := admin.DB()
-		_ = pool.Close()
-	})
-	if err = store.InitSchema(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return store
+	return durableTestStore(t)
 }
 
 func TestGinRejectsContextBudgetBeforeQueueing(t *testing.T) {

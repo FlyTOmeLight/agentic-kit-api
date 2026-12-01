@@ -93,6 +93,7 @@ func completeEvaluationWindowRun(t *testing.T, s *Store, l Lease) {
 }
 
 func TestCommitBoundaryCompleteStartsEvaluationWindow(t *testing.T) {
+	t.Parallel()
 	t.Run("caps deadline at database clock plus ten minutes", func(t *testing.T) {
 		s := testStore(t)
 		ctx := context.Background()
@@ -180,6 +181,7 @@ func TestCommitBoundaryCompleteStartsEvaluationWindow(t *testing.T) {
 }
 
 func TestCommitBoundaryCompleteSkipsEvaluationWindow(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		complete   func(t *testing.T, s *Store) string
@@ -378,6 +380,7 @@ func TestCommitBoundaryCompleteSkipsEvaluationWindow(t *testing.T) {
 }
 
 func TestCommitBoundaryEvaluationWindowRollsBackWithTransaction(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	_, r := evaluationWindowGoalRun(
@@ -387,6 +390,9 @@ func TestCommitBoundaryEvaluationWindowRollsBackWithTransaction(t *testing.T) {
 	)
 	claimed := claim(t, s, "worker")
 	activateEvaluationEnvironment(t, s, claimed)
+	t.Cleanup(func() {
+		_ = s.DB().Exec(`DROP TRIGGER IF EXISTS reject_evaluation_window_event ON durable_event; DROP FUNCTION IF EXISTS reject_evaluation_window_event()`).Error
+	})
 	if err := s.DB().WithContext(ctx).Exec(`
 		CREATE FUNCTION reject_evaluation_window_event() RETURNS trigger
 		LANGUAGE plpgsql AS $$

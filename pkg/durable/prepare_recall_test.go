@@ -97,6 +97,7 @@ func decodeRunSnapshot(t *testing.T, s *Store, runID string) contextbuilder.Snap
 }
 
 func TestSubmitRecallFreezesMemoryMaterials(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
 
@@ -131,6 +132,7 @@ func TestSubmitRecallFreezesMemoryMaterials(t *testing.T) {
 }
 
 func TestSubmitRecallEmptyIsDistinctFact(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
 
@@ -147,6 +149,7 @@ func TestSubmitRecallEmptyIsDistinctFact(t *testing.T) {
 }
 
 func TestSubmitOffNeverRecalls(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
 
@@ -163,6 +166,7 @@ func TestSubmitOffNeverRecalls(t *testing.T) {
 }
 
 func TestSubmitRecallFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	session, cfg := testConversation(t, s, Spec{MaxTurns: 5})
 	agentID, version := sessionPublishedFixture(t, s, session.ID)
@@ -194,6 +198,7 @@ func TestSubmitRecallFailureRollsBack(t *testing.T) {
 }
 
 func TestSubmitRecallPassesFilter(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	session, cfg := testConversation(t, s, Spec{MaxTurns: 5})
 	agentID, version := sessionPublishedFixture(t, s, session.ID)
@@ -225,6 +230,7 @@ func TestSubmitRecallPassesFilter(t *testing.T) {
 }
 
 func TestSubmitRecallWithoutRecallerRejected(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	session, cfg := testConversation(t, s, Spec{MaxTurns: 5})
 	agentID, version := sessionPublishedFixture(t, s, session.ID)
@@ -288,6 +294,7 @@ func publishTestAgent(t *testing.T, s *Store, owner string) string {
 }
 
 func TestApplicationRecallDerivesScopeFromTrustedWorkspace(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		scope    Scope
@@ -344,6 +351,7 @@ func TestApplicationRecallDerivesScopeFromTrustedWorkspace(t *testing.T) {
 }
 
 func TestChatRecallStaysOwnerPrivate(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	session, _ := testConversation(t, s, Spec{MaxTurns: 5})
 

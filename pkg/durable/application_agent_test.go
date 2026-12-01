@@ -12,6 +12,7 @@ import (
 )
 
 func TestApplicationsReusePublishedAgentsAndTaskConversations(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"Writing", "Coding"} {
 		t.Run(name, func(t *testing.T) {
 			s := testStore(t)
@@ -93,6 +94,7 @@ func TestApplicationsReusePublishedAgentsAndTaskConversations(t *testing.T) {
 }
 
 func TestConcurrentApplicationRoundsShareOneConversation(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	cfg := AgentConfig{Model: ModelSpec{Name: "local", BaseURL: "http://model.test/v1"}, MaxTurns: 20}

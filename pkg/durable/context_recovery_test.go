@@ -14,6 +14,7 @@ import (
 )
 
 func TestRecordModelOverflow(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	run := createRun(t, store)
@@ -84,6 +85,9 @@ func TestRecordModelOverflow(t *testing.T) {
 		t.Fatalf("overflow payload: %s, %v", events[0].Payload, err)
 	}
 
+	t.Cleanup(func() {
+		_ = store.DB().Exec(`ALTER TABLE durable_event DROP CONSTRAINT IF EXISTS reject_overflow`).Error
+	})
 	if err := store.DB().
 		Exec(`ALTER TABLE durable_event ADD CONSTRAINT reject_overflow CHECK (kind <> 'ModelOverflowRejected') NOT VALID`).
 		Error; err != nil {
@@ -108,6 +112,7 @@ func TestRecordModelOverflow(t *testing.T) {
 }
 
 func TestReadStepResult(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	createRun(t, store)
@@ -143,6 +148,7 @@ func TestReadStepResult(t *testing.T) {
 }
 
 func TestSessionCompactionPromotesOnlyAtSuccessfulCompletion(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		boundary    BoundaryKind
@@ -233,6 +239,7 @@ func TestSessionCompactionPromotesOnlyAtSuccessfulCompletion(t *testing.T) {
 }
 
 func TestNextChatSnapshotFreezesSessionSummaryAndPairedTail(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	session, cfg := testConversation(t, store, Spec{MaxTurns: 5})
@@ -305,6 +312,7 @@ func TestNextChatSnapshotFreezesSessionSummaryAndPairedTail(t *testing.T) {
 }
 
 func TestGoalIterationFreezesCompactedHistory(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	_, previous := failedGoalIteration(t, store)
 	if err := store.DB().Model(&table.Session{}).Where("id = ?", previous.SessionID).Updates(map[string]any{

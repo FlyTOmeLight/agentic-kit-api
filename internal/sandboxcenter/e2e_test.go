@@ -16,6 +16,7 @@ import (
 //	SANDBOX_E2E_K8S_CONTEXT=orbstack TEST_DATABASE_URL=... \
 //	  go test -run TestSandboxLifecycleE2E -v ./internal/sandboxcenter/
 func TestSandboxLifecycleE2E(t *testing.T) {
+	t.Parallel()
 	cluster := os.Getenv("SANDBOX_E2E_K8S_CONTEXT")
 	if cluster == "" {
 		t.Skip("SANDBOX_E2E_K8S_CONTEXT required for the Kubernetes e2e test")
@@ -174,6 +175,7 @@ func TestSandboxLifecycleE2E(t *testing.T) {
 }
 
 func TestCompletedEvaluationRenewalE2E(t *testing.T) {
+	t.Parallel()
 	cluster := os.Getenv("SANDBOX_E2E_K8S_CONTEXT")
 	if cluster == "" {
 		t.Skip("SANDBOX_E2E_K8S_CONTEXT required for the Kubernetes e2e test")

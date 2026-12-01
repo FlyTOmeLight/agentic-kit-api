@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   integration:
     runs-on: ubuntu-24.04
@@ -22,22 +26,24 @@ jobs:
           POSTGRES_USER: agentic
           POSTGRES_PASSWORD: agentic_test
           POSTGRES_DB: agentic
+          POSTGRES_INITDB_ARGS: "--nosync"
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --health-cmd "pg_isready -U agentic -d agentic"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 1s
+          --health-timeout 2s
+          --health-retries 30
       redis:
         image: redis:7.2-alpine
         ports:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 1s
+          --health-timeout 2s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v6
         with:

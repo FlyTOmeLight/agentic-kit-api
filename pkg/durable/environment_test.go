@@ -11,6 +11,7 @@ import (
 )
 
 func TestEnvironmentPrepareReplayAndActivate(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	createRun(t, s)
@@ -88,6 +89,7 @@ func TestEnvironmentPrepareReplayAndActivate(t *testing.T) {
 }
 
 func TestEnvironmentBoundToClaimEpoch(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	createRun(t, s)

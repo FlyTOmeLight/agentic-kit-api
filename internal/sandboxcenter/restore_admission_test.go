@@ -53,6 +53,7 @@ func restoreInput(source Sandbox) AcquireInput {
 }
 
 func TestAcquireRestoreSourceValidation(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		change func(*Sandbox)
@@ -122,6 +123,7 @@ func TestAcquireRestoreSourceValidation(t *testing.T) {
 }
 
 func TestAcquireRestoreAuthorizationAndReplay(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	source := restoreSource(t, store)
@@ -192,6 +194,7 @@ func TestAcquireRestoreAuthorizationAndReplay(t *testing.T) {
 }
 
 func TestRestoreEnvironmentReconciliation(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	source := restoreSource(t, store)
@@ -239,6 +242,7 @@ func TestRestoreEnvironmentReconciliation(t *testing.T) {
 }
 
 func TestRestorePodInitialization(t *testing.T) {
+	t.Parallel()
 	provider, err := NewProvider(K8sConfig{
 		Context: "isolated", Namespace: "sandbox", GuardImage: "guard:test",
 		Checkpoints: CheckpointConfig{Image: "saver:test", StoreHostPath: "/checkpoints"},

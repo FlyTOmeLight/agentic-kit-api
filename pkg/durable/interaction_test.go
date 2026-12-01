@@ -35,6 +35,7 @@ func pauseRun(t *testing.T, s *Store, kind InteractionKind, step string) *Run {
 }
 
 func TestWaitingMetadataLifecycle(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	r := pauseRun(t, s, InteractionClarification, "ask")
@@ -90,6 +91,7 @@ func TestWaitingMetadataLifecycle(t *testing.T) {
 }
 
 func TestWaitingMetadataRejectsExpiredDeadline(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	r := pauseRun(t, s, InteractionReview, "unsafe")
@@ -116,6 +118,7 @@ func TestWaitingMetadataRejectsExpiredDeadline(t *testing.T) {
 }
 
 func TestCancelAndClaimExpiryClearWaitingMetadata(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	r := pauseRun(t, s, InteractionClarification, "ask")

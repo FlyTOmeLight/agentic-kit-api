@@ -8,6 +8,7 @@ import (
 )
 
 func TestPendingReconciliationScopes(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 
@@ -115,6 +116,7 @@ func TestPendingReconciliationScopes(t *testing.T) {
 }
 
 func TestMarkLostClosesProvisioningOnly(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	in := AcquireInput{
@@ -163,6 +165,7 @@ func TestMarkLostClosesProvisioningOnly(t *testing.T) {
 }
 
 func TestCloseEnvironmentsForSandbox(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	ctx := context.Background()
 	for _, sandbox := range []Sandbox{

@@ -8,6 +8,7 @@ import (
 )
 
 func TestStreamDeltaCodec(t *testing.T) {
+	t.Parallel()
 	delta := StreamDelta{
 		RunID: "run", Kind: EventModelReasoningDelta, Epoch: 1, Turn: 0, Offset: 0,
 		Delta: "思考", CreatedAt: time.Unix(123, 456).UTC(),
@@ -49,6 +50,7 @@ func TestStreamDeltaCodec(t *testing.T) {
 }
 
 func TestModelStartedRecordsLeaseEpochAndOptionalTurn(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	createRun(t, store)
 	run := claim(t, store, "worker")
@@ -78,6 +80,7 @@ func TestModelStartedRecordsLeaseEpochAndOptionalTurn(t *testing.T) {
 }
 
 func TestLatestFinishedModelTurn(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	createRun(t, store)
 	run := claim(t, store, "worker")

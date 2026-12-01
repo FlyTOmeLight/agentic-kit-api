@@ -9,6 +9,7 @@ import (
 )
 
 func TestCommitBoundaryRejectsInvalidCombinations(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	createRun(t, s)
@@ -83,6 +84,7 @@ func TestCommitBoundaryRejectsInvalidCombinations(t *testing.T) {
 }
 
 func TestCommitBoundaryDerivesStatusMessageEvent(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	steps := []struct {
@@ -190,6 +192,7 @@ func TestCommitBoundaryDerivesStatusMessageEvent(t *testing.T) {
 }
 
 func TestRecordDecisionRejectsInvalidInput(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	ctx := context.Background()
 	createRun(t, s)
