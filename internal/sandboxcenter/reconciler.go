@@ -88,7 +88,11 @@ func (r *Reconciler) converge(ctx context.Context, sb Sandbox) {
 				r.warnf(ctx, "reconcile observe orphan %s: %v", sb.ID, err)
 				return
 			}
-			blocked, err := r.store.release(ctx, sb.ID, SandboxStatusProvisioning)
+			current, err := r.store.GetSandbox(ctx, sb.ID)
+			if err != nil || current.Status != SandboxStatusProvisioning {
+				return
+			}
+			blocked, err := r.store.release(ctx, *current)
 			if err != nil {
 				r.warnf(ctx, "reconcile block orphan %s: %v", sb.ID, err)
 				return
@@ -135,8 +139,8 @@ func (r *Reconciler) converge(ctx context.Context, sb Sandbox) {
 		r.closeEnvironments(ctx, sb)
 	case SandboxStatusDestroyed, SandboxStatusLost:
 		r.closeEnvironments(ctx, sb)
-	case SandboxStatusActive:
-		fresh, err := r.store.release(ctx, sb.ID, SandboxStatusActive)
+	case SandboxStatusActive, SandboxStatusIdle, SandboxStatusIdling, SandboxStatusRebinding:
+		fresh, err := r.store.release(ctx, sb)
 		if err != nil {
 			r.warnf(ctx, "reconcile expire %s: %v", sb.ID, err)
 			return

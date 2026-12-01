@@ -368,6 +368,8 @@ type FilesystemBinding struct {
 	ProfileID string `json:"profileId,omitempty"`
 
 	RestoreFromSandboxID string `json:"restoreFromSandboxId,omitempty"`
+	IdleTTLSeconds       int64  `json:"idleTTLSeconds,omitempty"`
+	PersistWorkspace     bool   `json:"persistWorkspace,omitempty"`
 }
 
 // RunAuthorization is the authoritative execution lease verdict returned by

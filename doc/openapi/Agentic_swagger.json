@@ -2304,7 +2304,7 @@
         },
         "/v1/sandboxes": {
             "post": {
-                "description": "按 (ownerId, requestKey) 幂等；首次申请会调度 Pod 并激活租约。",
+                "description": "单次沙箱按 (ownerId, requestKey) 幂等。会话热复用按 (runId, runEpoch, requestKey) 返回原租约，首次申请调度 Pod，后续可绑定到空闲工作区。",
                 "consumes": [
                     "application/json"
                 ],
@@ -2388,7 +2388,7 @@
                 "tags": [
                     "Sandbox"
                 ],
-                "summary": "释放沙箱",
+                "summary": "销毁沙箱",
                 "parameters": [
                     {
                         "type": "string",
@@ -2396,6 +2396,18 @@
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "可复用沙箱的当前租约",
+                        "name": "leaseId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "可复用沙箱的当前代际",
+                        "name": "generation",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2403,6 +2415,12 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/sandboxcenter.Sandbox"
+                        }
+                    },
+                    "409": {
+                        "description": "租约代际或状态冲突",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
                         }
                     }
                 }
@@ -2495,6 +2513,52 @@
                     },
                     "404": {
                         "description": "资源不存在",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/sandboxes/{id}/release": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Sandbox"
+                ],
+                "summary": "释放沙箱",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "沙箱 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "交还参数",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/sandboxcenter.ReleaseSandboxRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/sandboxcenter.Sandbox"
+                        }
+                    },
+                    "409": {
+                        "description": "租约代际或状态冲突",
                         "schema": {
                             "$ref": "#/definitions/errors.Error"
                         }
@@ -4144,6 +4208,12 @@
         "execution.FilesystemBinding": {
             "type": "object",
             "properties": {
+                "idleTTLSeconds": {
+                    "type": "integer"
+                },
+                "persistWorkspace": {
+                    "type": "boolean"
+                },
                 "profileId": {
                     "description": "ProfileID selects the sandbox-center isolation profile when Provider is\n\"Sandbox\". Empty means the default coding profile.",
                     "type": "string"
@@ -4800,6 +4870,38 @@
                 }
             }
         },
+        "sandboxcenter.ReleaseSandboxRequest": {
+            "type": "object",
+            "properties": {
+                "evaluationEpoch": {
+                    "type": "integer"
+                },
+                "evaluationWorkerId": {
+                    "type": "string"
+                },
+                "forceDestroy": {
+                    "type": "boolean"
+                },
+                "generation": {
+                    "type": "integer"
+                },
+                "idleTTLSeconds": {
+                    "type": "integer"
+                },
+                "leaseId": {
+                    "type": "string"
+                },
+                "runEpoch": {
+                    "type": "integer"
+                },
+                "runId": {
+                    "type": "string"
+                },
+                "workerId": {
+                    "type": "string"
+                }
+            }
+        },
         "sandboxcenter.Sandbox": {
             "type": "object",
             "properties": {
@@ -4815,7 +4917,13 @@
                 "id": {
                     "type": "string"
                 },
+                "idleExpiresAt": {
+                    "type": "string"
+                },
                 "leaseId": {
+                    "type": "string"
+                },
+                "maxExpiresAt": {
                     "type": "string"
                 },
                 "ownerId": {
@@ -4830,6 +4938,9 @@
                 "profileRevision": {
                     "type": "integer"
                 },
+                "projectId": {
+                    "type": "string"
+                },
                 "requestKey": {
                     "type": "string"
                 },
@@ -4842,7 +4953,13 @@
                 "resumeCheckpoint": {
                     "type": "string"
                 },
+                "reusable": {
+                    "type": "boolean"
+                },
                 "savedCheckpoint": {
+                    "type": "string"
+                },
+                "sessionId": {
                     "type": "string"
                 },
                 "status": {
@@ -4868,10 +4985,16 @@
         "sandboxcenter.acquireRequest": {
             "type": "object",
             "properties": {
+                "idleTTLSeconds": {
+                    "type": "integer"
+                },
                 "ownerId": {
                     "type": "string"
                 },
                 "profileId": {
+                    "type": "string"
+                },
+                "projectId": {
                     "type": "string"
                 },
                 "requestKey": {
@@ -4883,10 +5006,16 @@
                 "restoreFromSandboxId": {
                     "type": "string"
                 },
+                "reuseSession": {
+                    "type": "boolean"
+                },
                 "runEpoch": {
                     "type": "integer"
                 },
                 "runId": {
+                    "type": "string"
+                },
+                "sessionId": {
                     "type": "string"
                 },
                 "tenantId": {
@@ -4909,7 +5038,13 @@
                 "evaluationWorkerId": {
                     "type": "string"
                 },
+                "generation": {
+                    "type": "integer"
+                },
                 "id": {
+                    "type": "string"
+                },
+                "leaseId": {
                     "type": "string"
                 },
                 "requestKey": {
@@ -4923,7 +5058,13 @@
         "sandboxcenter.renewRequest": {
             "type": "object",
             "properties": {
+                "generation": {
+                    "type": "integer"
+                },
                 "id": {
+                    "type": "string"
+                },
+                "leaseId": {
                     "type": "string"
                 },
                 "requestKey": {
@@ -4942,6 +5083,12 @@
             "properties": {
                 "lease": {
                     "$ref": "#/definitions/sandboxcenter.Lease"
+                },
+                "resolvedRestoreSandboxId": {
+                    "type": "string"
+                },
+                "reused": {
+                    "type": "boolean"
                 },
                 "sandbox": {
                     "$ref": "#/definitions/sandboxcenter.Sandbox"

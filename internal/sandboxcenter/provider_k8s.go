@@ -187,7 +187,7 @@ func (p *Provider) podManifest(sb Sandbox, admission admissionRequest) map[strin
 						"valueFrom": map[string]any{
 							"fieldRef": map[string]string{"fieldPath": "metadata.uid"},
 						},
-					}},
+					}, map[string]any{"name": "SANDBOX_REUSABLE", "value": strconv.FormatBool(sb.Reusable)}},
 					"resources": map[string]any{
 						"limits": map[string]any{
 							"cpu":    p.cfg.CPULimit,
@@ -272,6 +272,21 @@ func (p *Provider) ensureWorkspace(ctx context.Context, sb Sandbox) (string, err
 	}
 	out, err := p.kubectl(ctx, manifest, "apply", "-f", "-", "-o", "json")
 	if err != nil {
+		if isAlreadyExistsError(err) {
+			uid, obsErr := p.observeExistingIdentity(
+				ctx,
+				sb.ID,
+				"persistentvolumeclaims",
+				"workspace-"+sb.ID,
+				sb.WorkspaceUID,
+			)
+			if obsErr != nil {
+				return "", obsErr
+			}
+			if uid != "" {
+				return uid, nil
+			}
+		}
 		return "", err
 	}
 	var claim struct {
@@ -295,8 +310,9 @@ func (p *Provider) Provision(
 	admission admissionRequest,
 	checkpoints CheckpointConfig,
 ) (podUID string, err error) {
-	if sb.RestoreFromSandboxID != "" || sb.ResumeCheckpoint != "" {
-		if !sb.RequiredSave || sb.RestoreFromSandboxID == "" {
+	hasRestoreSource := sb.RestoreFromSandboxID != "" || sb.AutoRestoreFromSandboxID != ""
+	if hasRestoreSource || sb.ResumeCheckpoint != "" {
+		if !sb.RequiredSave || !hasRestoreSource {
 			return "", ErrInvalidInput
 		}
 		if err := validateCheckpointID(sb.ResumeCheckpoint); err != nil {
@@ -324,6 +340,15 @@ func (p *Provider) Provision(
 	}
 	out, err := p.kubectl(ctx, manifest, "apply", "-f", "-", "-o", "json")
 	if err != nil {
+		if isAlreadyExistsError(err) {
+			uid, obsErr := p.observeExistingIdentity(ctx, sb.ID, "pods", "sandbox-"+sb.ID, sb.PodUID)
+			if obsErr != nil {
+				return "", obsErr
+			}
+			if uid != "" {
+				return uid, nil
+			}
+		}
 		return "", err
 	}
 	var pod struct {
@@ -345,6 +370,29 @@ func (p *Provider) waitReady(ctx context.Context, sb Sandbox) error {
 	_, err := p.kubectl(ctx, nil, "wait", "--for=condition=Ready", "pod/sandbox-"+sb.ID,
 		"--timeout="+fmt.Sprint(int64(p.cfg.ProvisionDeadline.Seconds()))+"s")
 	return err
+}
+
+func isAlreadyExistsError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "alreadyexists") || strings.Contains(msg, "already exists")
+}
+
+// observeExistingIdentity verifies that an object reported as AlreadyExists
+// still exists on the cluster, belongs to sandboxID, and matches expectedUID.
+func (p *Provider) observeExistingIdentity(
+	ctx context.Context, sandboxID, kind, name, expectedUID string,
+) (string, error) {
+	uid, err := p.observeIdentity(ctx, sandboxID, kind, name, "")
+	if err != nil || uid == "" {
+		return "", err
+	}
+	if expectedUID != "" && uid != expectedUID {
+		return "", ErrConflict
+	}
+	return uid, nil
 }
 
 // Destroy deletes the pod. NotFound is success: the sandbox is gone.
@@ -479,8 +527,51 @@ func (p *Provider) guardCall(ctx context.Context, sb Sandbox, path string, paylo
 // admit installs or renews the guard admission after the control plane has
 // durably accepted the lease fact.
 func (p *Provider) admit(ctx context.Context, sb Sandbox, req admissionRequest) error {
-	_, _, err := p.guardCall(ctx, sb, "/admission", req)
-	return err
+	out, _, err := p.guardCall(ctx, sb, "/admission", req)
+	if err != nil || !sb.Reusable {
+		return err
+	}
+	var receipt struct {
+		guardGeneration
+		Accepted bool      `json:"accepted"`
+		Revision int64     `json:"revision"`
+		Deadline time.Time `json:"deadline"`
+	}
+	if err := json.Unmarshal(out, &receipt); err != nil {
+		return err
+	}
+	if !receipt.Accepted ||
+		receipt.guardGeneration != (guardGeneration{PodUID: sb.PodUID, LeaseID: req.LeaseID, Generation: req.Generation}) ||
+		receipt.Revision != req.Revision ||
+		!receipt.Deadline.Equal(req.Deadline) {
+		return fmt.Errorf("%w: guard admission receipt does not match lease", ErrConflict)
+	}
+	return nil
+}
+
+type guardGeneration struct {
+	PodUID     string `json:"podUid"`
+	LeaseID    string `json:"leaseId"`
+	Generation int64  `json:"generation"`
+}
+
+func (p *Provider) Idle(ctx context.Context, sb Sandbox, lease Lease) error {
+	req := guardGeneration{PodUID: sb.PodUID, LeaseID: lease.ID, Generation: lease.SandboxGeneration}
+	out, _, err := p.guardCall(ctx, sb, "/idle", req)
+	if err != nil {
+		return err
+	}
+	var receipt struct {
+		guardGeneration
+		Idle bool `json:"idle"`
+	}
+	if err := json.Unmarshal(out, &receipt); err != nil {
+		return err
+	}
+	if !receipt.Idle || receipt.guardGeneration != req {
+		return fmt.Errorf("%w: guard idle receipt does not match lease", ErrConflict)
+	}
+	return nil
 }
 
 // admitRequest mirrors the guard's admissionRequest JSON contract.

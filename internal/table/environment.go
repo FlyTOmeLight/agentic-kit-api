@@ -22,8 +22,8 @@ type RunEnvironment struct {
 	SavedCheckpoint string `gorm:"type:text;not null;default:''"`
 
 	// Status: Preparing (request persisted before any network call), Active,
-	// Released or Lost.
-	Status string `gorm:"type:text;not null;check:durable_run_env_status_check,status IN ('Preparing','Active','Released','Lost')"`
+	// Idle, Released or Lost.
+	Status string `gorm:"type:text;not null;check:durable_run_env_status_check,status IN ('Preparing','Active','Idle','Released','Lost')"`
 
 	ReleasedAt *time.Time `gorm:"type:timestamptz"`
 	CreatedAt  time.Time  `gorm:"type:timestamptz;not null;default:clock_timestamp();autoCreateTime:false"`

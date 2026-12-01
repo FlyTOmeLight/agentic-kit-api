@@ -48,9 +48,9 @@ func TestPendingReconciliationScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := store.ActivateForRun(
+	lease, _, err := store.ActivateForRun(
 		ctx,
-		expiredSB.ID,
+		*expiredSB,
 		"pod-uid",
 		expired.RunID,
 		"w",
@@ -146,9 +146,9 @@ func TestMarkLostClosesProvisioningOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.ActivateForRun(
+	if _, _, err = store.ActivateForRun(
 		ctx,
-		sb2.ID,
+		*sb2,
 		"pod-uid",
 		in.RunID,
 		"w",

@@ -312,6 +312,76 @@ func TestGoalIterationKeepsFilesFromOnlyTheRestoredSandboxChain(t *testing.T) {
 		byURI["/workspace/sibling"].Source != "workspace" || byURI[upload.URI].Source != "attachment" {
 		t.Fatalf("restored file index = %+v", files)
 	}
+
+	for i, file := range []string{"/workspace/hot-first", "/workspace/hot-second"} {
+		run := appendCompleted(
+			"hot",
+			"",
+			[]FileArtifact{{Path: file, Action: "written", Provider: "Sandbox"}},
+			nil,
+		)
+		if err := s.DB().Model(&table.RunEnvironment{}).Where("run_id = ?", run.ID).
+			Updates(map[string]any{"status": EnvironmentIdle, "generation": i + 1, "saved_checkpoint": ""}).
+			Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	scope := table.Session{}
+	if err := s.DB().Take(&scope, "id = ?", session.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Table("sandbox").Create(map[string]any{
+		"id":                           "hot",
+		"tenant_id":                    scope.TenantID,
+		"project_id":                   scope.ProjectID,
+		"session_id":                   session.ID,
+		"owner_id":                     scope.OwnerID,
+		"status":                       "Idle",
+		"profile_id":                   "coding",
+		"profile_revision":             1,
+		"request_key":                  "hot",
+		"request_hash":                 "hash",
+		"reusable":                     true,
+		"generation":                   2,
+		"auto_restore_from_sandbox_id": "previous",
+		"idle_expires_at": time.Now().
+			Add(5 * time.Minute),
+		"max_expires_at": time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	binding := &execution.FilesystemBinding{Provider: "Sandbox", Workspace: "/workspace", IdleTTLSeconds: 300}
+	assertContinuation := func() {
+		t.Helper()
+		files, err := loadSessionFileIndex(s.DB().WithContext(ctx), scope.OwnerID, scope.ID, binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		accessible := make(map[string]bool, len(files))
+		for _, file := range files {
+			accessible[file.URI] = file.Accessible
+		}
+		for _, uri := range []string{"/workspace/hot-first", "/workspace/hot-second", "/workspace/latest", "/workspace/ancestor"} {
+			if !accessible[uri] {
+				t.Fatalf("workspace chain lost %s: %+v", uri, files)
+			}
+		}
+		if value, exists := accessible["/workspace/sibling"]; !exists || value {
+			t.Fatalf("independent workspace accessible: %+v", files)
+		}
+	}
+	assertContinuation()
+	if err := s.DB().Exec(`UPDATE sandbox SET status = 'Destroyed', saved_checkpoint = 'confirmed',
+		destroyed_at = clock_timestamp() WHERE id = 'hot'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Model(&table.RunEnvironment{}).Where("sandbox_id = ?", "hot").
+		Updates(map[string]any{"status": EnvironmentReleased, "saved_checkpoint": gorm.Expr("CASE WHEN generation = 2 THEN 'confirmed' ELSE '' END")}).
+		Error; err != nil {
+		t.Fatal(err)
+	}
+	binding.PersistWorkspace = true
+	assertContinuation()
 }
 
 func TestChildRunStartsWithoutParentAttachmentsOrIndex(t *testing.T) {
@@ -453,5 +523,79 @@ func TestSessionFileIndexDeduplicatesAndLimitsAIOFiles(t *testing.T) {
 	if err != nil || len(got) != contextbuilder.MaxFileIndexEntries ||
 		slices.ContainsFunc(got, func(f contextbuilder.FileIndexEntry) bool { return f.Accessible }) {
 		t.Fatalf("different AIO workspace index: %+v %v", got, err)
+	}
+}
+
+func TestTemporaryIdleFileIndexRequiresReuseEnabled(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	submit := temporarySandboxSubmission(t, s)
+	first := submit("", 300)
+	completeTemporarySandboxRun(t, s, first.ID, "temporary", 1, true)
+	var session table.Session
+	if err := s.DB().Take(&session, "id = ?", first.SessionID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Table("sandbox").Create(map[string]any{
+		"id":               "temporary",
+		"tenant_id":        session.TenantID,
+		"project_id":       session.ProjectID,
+		"session_id":       session.ID,
+		"owner_id":         session.OwnerID,
+		"status":           "Idle",
+		"profile_id":       "coding",
+		"profile_revision": 0,
+		"request_key":      "temporary",
+		"request_hash":     "temporary",
+		"reusable":         true,
+		"generation":       1,
+		"idle_expires_at":  time.Now().Add(5 * time.Minute),
+		"max_expires_at":   time.Now().Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, ttl := range []int64{0, 300} {
+		fs := *first.Spec.Filesystem
+		fs.IdleTTLSeconds = ttl
+		files, err := loadSessionFileIndex(s.DB().WithContext(ctx), session.OwnerID, session.ID, &fs)
+		if err != nil || len(files) != 1 || files[0].URI != "/workspace/temporary.txt" ||
+			files[0].Accessible != (ttl > 0) {
+			t.Fatalf("file index with idleTTLSeconds=%d: %+v, err = %v", ttl, files, err)
+		}
+	}
+	// First Goal run on the same session forces RequiredSave=true, so a prior temporary
+	// (RequiredSave=false) Idle sandbox cannot be hot-reused and MUST NOT be marked accessible.
+	goalFS := *first.Spec.Filesystem
+	goalFS.IdleTTLSeconds = 300
+	goalFS.PersistWorkspace = false
+	goalFiles, err := loadSessionFileIndex(s.DB().WithContext(ctx), session.OwnerID, session.ID, &goalFS, true)
+	if err != nil || len(goalFiles) != 1 || goalFiles[0].URI != "/workspace/temporary.txt" ||
+		goalFiles[0].Accessible {
+		t.Fatalf("goal first-run file index on temporary Idle sandbox: %+v, err = %v", goalFiles, err)
+	}
+	// First Goal run with IdleTTLSeconds=0 and PersistWorkspace=false (no explicit restore)
+	// opens a brand-new sandbox in Center, so even a previously Destroyed saved checkpoint in
+	// the session MUST NOT be marked accessible.
+	if err := s.DB().Table("sandbox").Where("id = ?", "temporary").Updates(map[string]any{
+		"status": "Destroyed", "required_save": true,
+		"saved_checkpoint": "sha256:111:222", "destroyed_at": time.Now(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Model(&table.RunEnvironment{}).Where("sandbox_id = ?", "temporary").Updates(map[string]any{
+		"status": EnvironmentReleased, "saved_checkpoint": "sha256:111:222",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	goalNoReuseFS := *first.Spec.Filesystem
+	goalNoReuseFS.IdleTTLSeconds = 0
+	goalNoReuseFS.PersistWorkspace = false
+	goalNoReuseFS.RestoreFromSandboxID = ""
+	goalNoReuseFiles, err := loadSessionFileIndex(
+		s.DB().WithContext(ctx), session.OwnerID, session.ID, &goalNoReuseFS, true,
+	)
+	if err != nil || len(goalNoReuseFiles) != 1 || goalNoReuseFiles[0].URI != "/workspace/temporary.txt" ||
+		goalNoReuseFiles[0].Accessible {
+		t.Fatalf("goal first-run without reuse file index: %+v, err = %v", goalNoReuseFiles, err)
 	}
 }

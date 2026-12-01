@@ -233,6 +233,8 @@ func cloneChildFilesystem(fs *FilesystemBinding) *FilesystemBinding {
 	}
 	copied := *fs
 	copied.RestoreFromSandboxID = ""
+	copied.IdleTTLSeconds = 0
+	copied.PersistWorkspace = false
 	return &copied
 }
 

@@ -81,6 +81,8 @@ func TestSpawnChildAndAwaitFrozenModes(t *testing.T) {
 				Workspace:            "/workspace",
 				ProfileID:            "coding",
 				RestoreFromSandboxID: "sbx-parent-prev",
+				IdleTTLSeconds:       120,
+				PersistWorkspace:     true,
 			}
 			specialist := SubAgentSnapshot{
 				Name:            "review",
@@ -152,6 +154,8 @@ func TestSpawnChildAndAwaitFrozenModes(t *testing.T) {
 			}
 			wantFilesystem := *spec.Filesystem
 			wantFilesystem.RestoreFromSandboxID = ""
+			wantFilesystem.IdleTTLSeconds = 0
+			wantFilesystem.PersistWorkspace = false
 			if got.Query != wantQuery || !reflect.DeepEqual(got.Filesystem, &wantFilesystem) {
 				t.Fatalf("child query or filesystem differs: %+v, want fs %+v", got, &wantFilesystem)
 			}

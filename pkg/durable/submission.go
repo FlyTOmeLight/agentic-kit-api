@@ -123,6 +123,7 @@ func (tx *Tx) Submit(
 			Owner:           cmd.Owner,
 			SessionID:       sessionID,
 			SessionAgentID:  sessionAgentID,
+			GoalID:          cmd.GoalID,
 			Kind:            cmd.Kind,
 			Query:           cmd.Query,
 			ExecutionSpec:   cmd.ExecutionSpec,

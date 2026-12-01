@@ -3,8 +3,10 @@ package sandboxcenter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -67,12 +69,21 @@ func (s *Store) recordPhysicalIdentity(ctx context.Context, sandboxID, podUID, w
 			Error; err != nil {
 			return err
 		}
-		if sandbox.Status != SandboxStatusProvisioning &&
-			!(sandbox.Status == SandboxStatusSaveBlocked && sandbox.Generation == 0 && sandbox.StoppedAt == nil) {
+		if (podUID != "" && sandbox.PodUID != "" && sandbox.PodUID != podUID) ||
+			(workspaceUID != "" && sandbox.WorkspaceUID != "" && sandbox.WorkspaceUID != workspaceUID) {
 			return ErrConflict
 		}
-		if (sandbox.PodUID != "" && sandbox.PodUID != podUID) ||
-			(sandbox.WorkspaceUID != "" && sandbox.WorkspaceUID != workspaceUID) {
+		if podUID == "" {
+			podUID = sandbox.PodUID
+		}
+		if workspaceUID == "" {
+			workspaceUID = sandbox.WorkspaceUID
+		}
+		if sandbox.PodUID == podUID && sandbox.WorkspaceUID == workspaceUID {
+			return nil
+		}
+		if sandbox.Status != SandboxStatusProvisioning &&
+			!(sandbox.Status == SandboxStatusSaveBlocked && sandbox.Generation == 0 && sandbox.StoppedAt == nil) {
 			return ErrConflict
 		}
 		return tx.Model(&Sandbox{}).Where("id = ?", sandbox.ID).Updates(map[string]any{
@@ -84,11 +95,51 @@ func (s *Store) recordPhysicalIdentity(ctx context.Context, sandboxID, podUID, w
 }
 
 func (s *Service) Release(ctx context.Context, sandboxID string) (*Sandbox, error) {
-	sandbox, err := s.store.Release(ctx, sandboxID)
+	return s.ReleaseWithOptions(ctx, ReleaseSandboxRequest{ID: sandboxID})
+}
+
+func (s *Service) ReleaseWithOptions(ctx context.Context, req ReleaseSandboxRequest) (*Sandbox, error) {
+	if s.provider == nil {
+		return nil, ErrNotReady
+	}
+	sandbox, lease, err := s.store.beginRelease(ctx, req)
 	if err != nil {
 		return nil, err
 	}
+	if sandbox.Status == SandboxStatusIdling {
+		var confirmed bool
+		if err := s.provider.Idle(ctx, *sandbox, *lease); err == nil {
+			confirmed = s.store.confirmIdle(ctx, *sandbox, *lease) == nil
+		}
+		if confirmed {
+			fresh, err := s.store.GetSandbox(ctx, sandbox.ID)
+			if err != nil {
+				return nil, err
+			}
+			if fresh.Generation != sandbox.Generation || fresh.LeaseID != lease.ID {
+				return nil, ErrConflict
+			}
+			return fresh, nil
+		}
+		recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		releasing, err := s.store.release(recoverCtx, *sandbox)
+		if err != nil {
+			if errors.Is(err, ErrConflict) {
+				fresh, readErr := s.store.GetSandbox(recoverCtx, sandbox.ID)
+				if readErr == nil && fresh.Status == SandboxStatusIdle &&
+					fresh.Generation == sandbox.Generation &&
+					fresh.LeaseID == lease.ID {
+					return fresh, nil
+				}
+			}
+			return nil, err
+		}
+		sandbox = releasing
+	}
 	switch sandbox.Status {
+	case SandboxStatusIdle:
+		return sandbox, nil
 	case SandboxStatusDestroyed:
 		return sandbox, s.store.CloseEnvironmentsForSandbox(ctx, sandbox.ID, true)
 	case SandboxStatusSaveBlocked:

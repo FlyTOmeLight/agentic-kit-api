@@ -6,6 +6,9 @@ import "time"
 const (
 	SandboxStatusProvisioning = "Provisioning"
 	SandboxStatusActive       = "Active"
+	SandboxStatusIdling       = "Idling"
+	SandboxStatusIdle         = "Idle"
+	SandboxStatusRebinding    = "Rebinding"
 	SandboxStatusSaveBlocked  = "SaveBlocked"
 	SandboxStatusReleasing    = "Releasing"
 	SandboxStatusDestroyed    = "Destroyed"
@@ -20,12 +23,16 @@ const (
 type AcquireSandboxRequest struct {
 	TenantID             string `json:"tenantId"`
 	OwnerID              string `json:"ownerId"`
+	ProjectID            string `json:"projectId,omitempty"`
+	SessionID            string `json:"sessionId,omitempty"`
 	RequestKey           string `json:"requestKey"`
 	ProfileID            string `json:"profileId"`
 	WorkerID             string `json:"workerId"`
 	RunID                string `json:"runId"`
 	RunEpoch             int64  `json:"runEpoch"`
 	TTLSeconds           int64  `json:"ttlSeconds"`
+	ReuseSession         bool   `json:"reuseSession,omitempty"`
+	IdleTTLSeconds       int64  `json:"idleTTLSeconds,omitempty"`
 	RequiredSave         bool   `json:"requiredSave,omitempty"`
 	RestoreFromSandboxID string `json:"restoreFromSandboxId,omitempty"`
 }
@@ -34,6 +41,11 @@ type Sandbox struct {
 	ID                   string     `json:"id"`
 	TenantID             string     `json:"tenantId"`
 	OwnerID              string     `json:"ownerId"`
+	ProjectID            string     `json:"projectId,omitempty"`
+	SessionID            string     `json:"sessionId,omitempty"`
+	Reusable             bool       `json:"reusable,omitempty"`
+	IdleExpiresAt        *time.Time `json:"idleExpiresAt,omitempty"`
+	MaxExpiresAt         *time.Time `json:"maxExpiresAt,omitempty"`
 	RequestKey           string     `json:"requestKey"`
 	ProfileID            string     `json:"profileId"`
 	ProfileRevision      int64      `json:"profileRevision"`
@@ -66,12 +78,16 @@ type SandboxLease struct {
 }
 
 type SandboxView struct {
-	Sandbox *Sandbox      `json:"sandbox"`
-	Lease   *SandboxLease `json:"lease,omitempty"`
+	Sandbox                  *Sandbox      `json:"sandbox"`
+	Lease                    *SandboxLease `json:"lease,omitempty"`
+	Reused                   bool          `json:"reused,omitempty"`
+	ResolvedRestoreSandboxID string        `json:"resolvedRestoreSandboxId,omitempty"`
 }
 
 type RenewSandboxRequest struct {
 	ID         string `json:"-" uri:"id"`
+	LeaseID    string `json:"leaseId,omitempty"`
+	Generation int64  `json:"generation,omitempty"`
 	Revision   int64  `json:"revision"`
 	RequestKey string `json:"requestKey"`
 	TTLSeconds int64  `json:"ttlSeconds"`
@@ -79,8 +95,23 @@ type RenewSandboxRequest struct {
 
 type ExecSandboxRequest struct {
 	ID                 string `json:"-" uri:"id"`
+	LeaseID            string `json:"leaseId,omitempty"`
+	Generation         int64  `json:"generation,omitempty"`
 	RequestKey         string `json:"requestKey"`
 	Script             string `json:"script"`
+	EvaluationWorkerID string `json:"evaluationWorkerId,omitempty"`
+	EvaluationEpoch    int64  `json:"evaluationEpoch,omitempty"`
+}
+
+type ReleaseSandboxRequest struct {
+	ID                 string `json:"-" uri:"id"`
+	LeaseID            string `json:"leaseId,omitempty"`
+	Generation         int64  `json:"generation,omitempty"`
+	IdleTTLSeconds     int64  `json:"idleTTLSeconds,omitempty"`
+	ForceDestroy       bool   `json:"forceDestroy,omitempty"`
+	RunID              string `json:"runId,omitempty"`
+	RunEpoch           int64  `json:"runEpoch,omitempty"`
+	WorkerID           string `json:"workerId,omitempty"`
 	EvaluationWorkerID string `json:"evaluationWorkerId,omitempty"`
 	EvaluationEpoch    int64  `json:"evaluationEpoch,omitempty"`
 }

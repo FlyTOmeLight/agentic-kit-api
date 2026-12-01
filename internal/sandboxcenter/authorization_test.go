@@ -54,9 +54,9 @@ func operationLease(t *testing.T, store *Store) *Lease {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := store.ActivateForRun(
+	lease, _, err := store.ActivateForRun(
 		context.Background(),
-		sb.ID,
+		*sb,
 		"pod",
 		in.RunID,
 		in.WorkerID,

@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/sandboxcenter"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/schema"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
@@ -62,6 +64,57 @@ func TestInitCreatesTargetSchemaAndIsRepeatable(t *testing.T) {
 	}
 	if !db.Migrator().HasColumn(&table.RunEnvironment{}, "saved_checkpoint") {
 		t.Fatal("workspace checkpoint column missing")
+	}
+	for _, model := range []struct {
+		value   any
+		columns []string
+	}{
+		{value: &sandboxcenter.Sandbox{}, columns: []string{"project_id", "session_id", "reusable", "idle_expires_at", "max_expires_at", "auto_restore_from_sandbox_id"}},
+		{value: &sandboxcenter.Lease{}, columns: []string{"acquire_key", "acquire_hash", "resolved_restore_sandbox_id"}},
+	} {
+		for _, column := range model.columns {
+			if !db.Migrator().HasColumn(model.value, column) {
+				t.Fatalf("%T missing column %s", model.value, column)
+			}
+		}
+	}
+	for _, check := range []struct {
+		table, name string
+		statuses    []string
+	}{
+		{table: "sandbox", name: "sandbox_status_check", statuses: []string{"Provisioning", "Active", "Idling", "Idle", "Rebinding", "SaveBlocked", "Releasing", "Destroyed", "Lost"}},
+		{table: "durable_run_environment", name: "durable_run_env_status_check", statuses: []string{"Preparing", "Active", "Idle", "Released", "Lost"}},
+	} {
+		var definition string
+		if err := db.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
+			WHERE conrelid = to_regclass(?) AND conname = ? AND contype = 'c'`, check.table, check.name).
+			Row().Scan(&definition); err != nil {
+			t.Fatal(err)
+		}
+		for _, status := range check.statuses {
+			if !strings.Contains(definition, "'"+status+"'") {
+				t.Fatalf("%s does not permit %s: %s", check.name, status, definition)
+			}
+		}
+	}
+	for _, index := range []struct{ name, columns, predicate string }{
+		{name: "sandbox_owner_request_key", columns: "(owner_id, request_key)", predicate: "WHERE (NOT reusable)"},
+		{name: "sandbox_lease_acquire_unique", columns: "(holder_run_id, holder_run_epoch, acquire_key)", predicate: "WHERE (acquire_key <> ''::text)"},
+		{name: "sandbox_operation_key", columns: "(lease_id, request_key)", predicate: ""},
+	} {
+		var definition string
+		if err := db.Raw(`SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = ?`,
+			index.name).
+			Row().
+			Scan(&definition); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(definition, "CREATE UNIQUE INDEX ") ||
+			!strings.Contains(definition, index.columns) ||
+			(index.predicate != "" && !strings.Contains(definition, index.predicate)) ||
+			(index.predicate == "" && strings.Contains(definition, " WHERE ")) {
+			t.Fatalf("unexpected %s definition: %s", index.name, definition)
+		}
 	}
 	if !db.Migrator().HasColumn(&table.Run{}, "waiting_step") ||
 		!db.Migrator().HasColumn(&table.Run{}, "waiting_kind") {

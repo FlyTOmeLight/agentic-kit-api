@@ -315,6 +315,9 @@ func TestLiveDeltaFilterMonotonicAcrossReplayAndRetry(t *testing.T) {
 	observe(16, "RunStarted", `{"epoch":5}`)
 	check(false, 4, 2, 1, reasoning)
 	check(true, 5, 2, 0, reasoning)
+	observe(17, "RunDeferred", `{"status":"Queued"}`)
+	check(false, 5, 2, 1, reasoning)
+	check(true, 6, 2, 0, reasoning)
 }
 
 func testDeltaEntry(t *testing.T, id string, epoch, turn, offset int64, text string) redis.XMessage {

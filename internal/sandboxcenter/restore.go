@@ -2,7 +2,6 @@ package sandboxcenter
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -56,24 +55,16 @@ func (s *Service) abandonRestore(ctx context.Context, sandbox Sandbox) error {
 	return nil
 }
 
-func authorizeRestore(tx *gorm.DB, in AcquireInput) error {
-	var filesystem string
-	if err := tx.Raw(`SELECT COALESCE(spec -> 'filesystem', 'null'::jsonb)::text
-		FROM durable_run WHERE id = ? FOR SHARE`, in.RunID).Scan(&filesystem).Error; err != nil {
-		return err
-	}
-	var binding *execution.FilesystemBinding
-	if filesystem != "" {
-		if err := json.Unmarshal([]byte(filesystem), &binding); err != nil {
-			return fmt.Errorf("%w: invalid frozen filesystem", ErrConflict)
-		}
-	}
-	if in.RestoreFromSandboxID == "" && (binding == nil || binding.RestoreFromSandboxID == "") {
+func authorizeRestore(binding *execution.FilesystemBinding, in AcquireInput) error {
+	if in.RestoreFromSandboxID == "" &&
+		(binding == nil || (!binding.PersistWorkspace && binding.RestoreFromSandboxID == "")) &&
+		!in.ReuseSession {
 		return nil
 	}
 	if binding == nil || binding.RestoreFromSandboxID != in.RestoreFromSandboxID {
 		return fmt.Errorf("%w: restore must match frozen filesystem source", ErrConflict)
 	}
+
 	workspace := path.Clean(binding.Workspace)
 	if binding.Provider != "Sandbox" ||
 		(workspace != "/workspace" && !strings.HasPrefix(workspace, "/workspace/")) {
@@ -82,6 +73,10 @@ func authorizeRestore(tx *gorm.DB, in AcquireInput) error {
 	profileID := binding.ProfileID
 	if profileID == "" {
 		profileID = "coding"
+	}
+	if (binding.PersistWorkspace && !in.RequiredSave) ||
+		(in.ReuseSession && (binding.Validate() != nil || binding.IdleTTLSeconds != in.IdleTTLSeconds)) {
+		return fmt.Errorf("%w: reuse must match frozen filesystem options", ErrConflict)
 	}
 	if profileID != in.ProfileID {
 		return fmt.Errorf("%w: restore profile differs from frozen filesystem", ErrConflict)

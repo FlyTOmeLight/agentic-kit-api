@@ -21,11 +21,24 @@ func (s *Service) ExecCommand(
 	script string,
 	claims ...EvaluationClaim,
 ) (*Operation, error) {
+	return s.execCommand(ctx, sandboxID, "", 0, requestKey, script, claims...)
+}
+
+func (s *Service) execCommand(
+	ctx context.Context,
+	sandboxID, leaseID string,
+	generation int64,
+	requestKey, script string,
+	claims ...EvaluationClaim,
+) (*Operation, error) {
 	if strings.TrimSpace(script) == "" || requestKey == "" {
 		return nil, fmt.Errorf("%w: requestKey and script are required", ErrInvalidInput)
 	}
 	sb, err := s.store.GetSandbox(ctx, sandboxID)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkGeneration(*sb, leaseID, generation); err != nil {
 		return nil, err
 	}
 	if sb.Status != SandboxStatusActive {
@@ -47,10 +60,7 @@ func (s *Service) ExecCommand(
 			return nil, err
 		}
 	}
-	out, _, err := s.provider.guardCall(ctx, *sb, "/command", map[string]string{
-		"operationId": op.ID,
-		"script":      script,
-	})
+	out, _, err := s.provider.guardCall(ctx, *sb, "/command", guardCommand(*sb, op.ID, script))
 	if err != nil {
 		_ = s.store.MarkOperationUnknown(ctx, op.ID, "dispatch outcome unknown: "+err.Error())
 		return op, fmt.Errorf("%w: dispatch outcome unknown: %v", ErrOutcomeUnknown, err)
@@ -62,6 +72,15 @@ func (s *Service) ExecCommand(
 	}
 	fresh, _ := s.store.GetOperation(ctx, op.ID)
 	return fresh, nil
+}
+
+func guardCommand(sb Sandbox, operationID, script string) map[string]any {
+	request := map[string]any{"operationId": operationID, "script": script}
+	if sb.Reusable {
+		request["leaseId"] = sb.LeaseID
+		request["generation"] = sb.Generation
+	}
+	return request
 }
 
 type execdErrorPayload struct {

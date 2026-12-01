@@ -6,6 +6,7 @@ package sandboxcenter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -20,12 +21,18 @@ import (
 
 // RunAuthorization is the database-clock verdict for one run claim.
 type RunAuthorization struct {
-	RunID     string
-	OwnerID   string
-	WorkerID  string
-	Epoch     int64
-	CheckedAt time.Time
-	ExpiresAt time.Time
+	TenantID    string
+	ProjectID   string
+	SessionID   string
+	ParentRunID string
+	GoalID      string
+	Filesystem  *execution.FilesystemBinding
+	RunID       string
+	OwnerID     string
+	WorkerID    string
+	Epoch       int64
+	CheckedAt   time.Time
+	ExpiresAt   time.Time
 }
 
 // AuthorizeRun checks whether (runID, workerID, epoch) currently holds a
@@ -48,24 +55,32 @@ func authorizeRun(
 		return nil, fmt.Errorf("%w: runId, workerId and positive epoch required", ErrLeaseClosed)
 	}
 	var row struct {
-		ID        string    `gorm:"column:id"`
-		OwnerID   string    `gorm:"column:owner_id"`
-		WorkerID  string    `gorm:"column:worker_id"`
-		Epoch     int64     `gorm:"column:epoch"`
-		Status    string    `gorm:"column:status"`
-		Unexpired bool      `gorm:"column:unexpired"`
-		CheckedAt time.Time `gorm:"column:checked_at"`
-		ExpiresAt time.Time `gorm:"column:expires_at"`
+		ID          string `gorm:"column:id"`
+		TenantID    string
+		ProjectID   string
+		SessionID   string
+		ParentRunID string
+		GoalID      string
+		Filesystem  string
+		OwnerID     string    `gorm:"column:owner_id"`
+		WorkerID    string    `gorm:"column:worker_id"`
+		Epoch       int64     `gorm:"column:epoch"`
+		Status      string    `gorm:"column:status"`
+		Unexpired   bool      `gorm:"column:unexpired"`
+		CheckedAt   time.Time `gorm:"column:checked_at"`
+		ExpiresAt   time.Time `gorm:"column:expires_at"`
 	}
 	err := db.WithContext(ctx).Raw(
-		`SELECT id, owner_id, worker_id, epoch, status,
+		`SELECT id, owner_id, worker_id, epoch, status, tenant_id, project_id, session_id, parent_run_id, goal_id,
+                COALESCE(spec->'filesystem', 'null'::jsonb)::text AS filesystem,
 		        (lease_until IS NOT NULL AND lease_until > clock_timestamp() AND deadline > clock_timestamp()) AS unexpired,
 		        clock_timestamp() AS checked_at,
 		        LEAST(lease_until, deadline) AS expires_at
 		 FROM durable_run
 		 WHERE id = ?`,
 		runID,
-	).Scan(&row).Error
+	).
+		Scan(&row).Error
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +105,13 @@ func authorizeRun(
 	if row.Status != "Running" || !row.Unexpired {
 		return nil, fmt.Errorf("%w: run %s claim is not active", ErrLeaseClosed, runID)
 	}
+	var filesystem *execution.FilesystemBinding
+	if err := json.Unmarshal([]byte(row.Filesystem), &filesystem); err != nil {
+		return nil, fmt.Errorf("%w: invalid frozen filesystem", ErrConflict)
+	}
 	return &RunAuthorization{
+		TenantID: row.TenantID, ProjectID: row.ProjectID, SessionID: row.SessionID,
+		ParentRunID: row.ParentRunID, GoalID: row.GoalID, Filesystem: filesystem,
 		RunID:     row.ID,
 		OwnerID:   row.OwnerID,
 		WorkerID:  row.WorkerID,
@@ -121,7 +142,7 @@ func authorizeOperation(
 	if err != nil {
 		return nil, err
 	}
-	if requestKey != "eval-"+lease.SandboxID {
+	if requestKey != "eval-"+lease.SandboxID && requestKey != "eval-"+lease.ID {
 		_, err = authorizeRun(ctx, db, "", lease.HolderRunID, lease.WorkerID, lease.HolderRunEpoch)
 		return &lease, err
 	}
@@ -207,4 +228,53 @@ func clampToRunAuth(requested time.Time, auth *RunAuthorization) time.Time {
 		return auth.ExpiresAt.UTC()
 	}
 	return requested
+}
+
+func authorizeIdleRelease(ctx context.Context, tx *gorm.DB, sb Sandbox, lease Lease, req ReleaseSandboxRequest) error {
+	if req.RunID == "" || req.RunID != lease.HolderRunID || req.RunEpoch != lease.HolderRunEpoch ||
+		req.WorkerID == "" || req.WorkerID != lease.WorkerID || lease.SandboxGeneration != sb.Generation {
+		return ErrLeaseClosed
+	}
+	var run table.Run
+	err := tx.Select("status", "goal_id", "evaluation_worker_id", "evaluation_claim_worker_id", "evaluation_epoch").
+		Where("id = ? AND epoch = ? AND tenant_id = ? AND project_id = ? AND owner_id = ? AND session_id = ?",
+			lease.HolderRunID, lease.HolderRunEpoch, sb.TenantID, sb.ProjectID, sb.OwnerID, sb.SessionID).
+		Take(&run).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrLeaseClosed
+	}
+	if err != nil {
+		return err
+	}
+	if run.Status != execution.Completed {
+		return fmt.Errorf("%w: only a completed run can park its workspace", ErrConflict)
+	}
+	if run.EvaluationWorkerID == "" || run.GoalID == "" {
+		return nil
+	}
+	var hasReceipt bool
+	if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM durable_evaluation WHERE goal_id = ? AND run_id = ?)", run.GoalID, lease.HolderRunID).
+		Scan(&hasReceipt).
+		Error; err != nil {
+		return err
+	}
+	if hasReceipt {
+		return nil
+	}
+	if req.EvaluationWorkerID == "" || req.EvaluationWorkerID != run.EvaluationClaimWorkerID ||
+		req.EvaluationEpoch <= 0 ||
+		req.EvaluationEpoch != run.EvaluationEpoch {
+		return ErrLeaseClosed
+	}
+	if err := tx.Raw("SELECT evaluation_lease_until > clock_timestamp() FROM durable_run WHERE id = ? AND evaluation_claim_worker_id = ? AND evaluation_epoch = ?",
+		lease.HolderRunID, req.EvaluationWorkerID, req.EvaluationEpoch).
+		Scan(&hasReceipt).
+		Error; err != nil {
+		return err
+	}
+	if !hasReceipt {
+		return ErrLeaseClosed
+	}
+	_, _, err = authorizeEvaluation(ctx, tx, &lease)
+	return err
 }

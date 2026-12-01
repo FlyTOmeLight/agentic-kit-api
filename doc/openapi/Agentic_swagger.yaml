@@ -705,6 +705,10 @@ definitions:
     type: object
   execution.FilesystemBinding:
     properties:
+      idleTTLSeconds:
+        type: integer
+      persistWorkspace:
+        type: boolean
       profileId:
         description: |-
           ProfileID selects the sandbox-center isolation profile when Provider is
@@ -1145,6 +1149,27 @@ definitions:
       version:
         type: integer
     type: object
+  sandboxcenter.ReleaseSandboxRequest:
+    properties:
+      evaluationEpoch:
+        type: integer
+      evaluationWorkerId:
+        type: string
+      forceDestroy:
+        type: boolean
+      generation:
+        type: integer
+      idleTTLSeconds:
+        type: integer
+      leaseId:
+        type: string
+      runEpoch:
+        type: integer
+      runId:
+        type: string
+      workerId:
+        type: string
+    type: object
   sandboxcenter.Sandbox:
     properties:
       createdAt:
@@ -1155,7 +1180,11 @@ definitions:
         type: integer
       id:
         type: string
+      idleExpiresAt:
+        type: string
       leaseId:
+        type: string
+      maxExpiresAt:
         type: string
       ownerId:
         type: string
@@ -1165,6 +1194,8 @@ definitions:
         type: string
       profileRevision:
         type: integer
+      projectId:
+        type: string
       requestKey:
         type: string
       requiredSave:
@@ -1173,7 +1204,11 @@ definitions:
         type: string
       resumeCheckpoint:
         type: string
+      reusable:
+        type: boolean
       savedCheckpoint:
+        type: string
+      sessionId:
         type: string
       status:
         type: string
@@ -1190,9 +1225,13 @@ definitions:
     type: object
   sandboxcenter.acquireRequest:
     properties:
+      idleTTLSeconds:
+        type: integer
       ownerId:
         type: string
       profileId:
+        type: string
+      projectId:
         type: string
       requestKey:
         type: string
@@ -1200,9 +1239,13 @@ definitions:
         type: boolean
       restoreFromSandboxId:
         type: string
+      reuseSession:
+        type: boolean
       runEpoch:
         type: integer
       runId:
+        type: string
+      sessionId:
         type: string
       tenantId:
         type: string
@@ -1217,7 +1260,11 @@ definitions:
         type: integer
       evaluationWorkerId:
         type: string
+      generation:
+        type: integer
       id:
+        type: string
+      leaseId:
         type: string
       requestKey:
         type: string
@@ -1226,7 +1273,11 @@ definitions:
     type: object
   sandboxcenter.renewRequest:
     properties:
+      generation:
+        type: integer
       id:
+        type: string
+      leaseId:
         type: string
       requestKey:
         type: string
@@ -1239,6 +1290,10 @@ definitions:
     properties:
       lease:
         $ref: '#/definitions/sandboxcenter.Lease'
+      resolvedRestoreSandboxId:
+        type: string
+      reused:
+        type: boolean
       sandbox:
         $ref: '#/definitions/sandboxcenter.Sandbox'
     type: object
@@ -2740,7 +2795,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: 按 (ownerId, requestKey) 幂等；首次申请会调度 Pod 并激活租约。
+      description: 单次沙箱按 (ownerId, requestKey) 幂等。会话热复用按 (runId, runEpoch, requestKey)
+        返回原租约，首次申请调度 Pod，后续可绑定到空闲工作区。
       parameters:
       - description: 申请参数
         in: body
@@ -2774,6 +2830,14 @@ paths:
         name: id
         required: true
         type: string
+      - description: 可复用沙箱的当前租约
+        in: query
+        name: leaseId
+        type: string
+      - description: 可复用沙箱的当前代际
+        in: query
+        name: generation
+        type: integer
       produces:
       - application/json
       responses:
@@ -2781,7 +2845,11 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/sandboxcenter.Sandbox'
-      summary: 释放沙箱
+        "409":
+          description: 租约代际或状态冲突
+          schema:
+            $ref: '#/definitions/errors.Error'
+      summary: 销毁沙箱
       tags:
       - Sandbox
     get:
@@ -2865,6 +2933,36 @@ paths:
           schema:
             $ref: '#/definitions/errors.Error'
       summary: 查询操作回执
+      tags:
+      - Sandbox
+  /v1/sandboxes/{id}/release:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 沙箱 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 交还参数
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/sandboxcenter.ReleaseSandboxRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/sandboxcenter.Sandbox'
+        "409":
+          description: 租约代际或状态冲突
+          schema:
+            $ref: '#/definitions/errors.Error'
+      summary: 释放沙箱
       tags:
       - Sandbox
   /v1/sandboxes/{id}/renew:

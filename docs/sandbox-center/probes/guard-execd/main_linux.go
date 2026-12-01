@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -116,44 +117,58 @@ func (r admissionRequest) binding() binding {
 }
 
 type admissionRecord struct {
-	Binding    binding   `json:"binding"`
-	Revision   int64     `json:"revision"`
-	Deadline   time.Time `json:"deadline"`
-	RequestKey string    `json:"requestKey"`
-	AcceptedAt time.Time `json:"acceptedAt"`
+	Idle           bool      `json:"idle,omitempty"`
+	LastGeneration int64     `json:"lastGeneration,omitempty"`
+	Binding        binding   `json:"binding"`
+	Revision       int64     `json:"revision"`
+	Deadline       time.Time `json:"deadline"`
+	RequestKey     string    `json:"requestKey"`
+	AcceptedAt     time.Time `json:"acceptedAt"`
 }
 
 type admissionState struct {
-	mu           sync.Mutex
-	bound        bool
-	closed       bool
-	binding      binding
-	revision     int64
-	deadline     time.Time
-	requestKey   string
-	acceptedAt   time.Time
-	hardDeadline time.Time
-	wake         chan struct{}
+	reusable       bool
+	idle           bool
+	lastGeneration int64
+	mu             sync.Mutex
+	bound          bool
+	closed         bool
+	binding        binding
+	revision       int64
+	deadline       time.Time
+	requestKey     string
+	acceptedAt     time.Time
+	hardDeadline   time.Time
+	wake           chan struct{}
 }
 
 type admissionSnapshot struct {
-	bound      bool
-	closed     bool
-	binding    binding
-	revision   int64
-	deadline   time.Time
-	requestKey string
-	acceptedAt time.Time
+	idle           bool
+	lastGeneration int64
+	bound          bool
+	closed         bool
+	binding        binding
+	revision       int64
+	deadline       time.Time
+	requestKey     string
+	acceptedAt     time.Time
 }
 
 func (a *admissionState) snapshot() admissionSnapshot {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return admissionSnapshot{
-		bound: a.bound, closed: a.closed, binding: a.binding,
+		bound: a.bound, closed: a.closed, binding: a.binding, idle: a.idle, lastGeneration: a.lastGeneration,
 		revision: a.revision, deadline: a.deadline,
 		requestKey: a.requestKey, acceptedAt: a.acceptedAt,
 	}
+}
+
+func effectiveDeadline(idle bool, leaseDeadline, hardDeadline time.Time) time.Time {
+	if idle {
+		return hardDeadline
+	}
+	return leaseDeadline
 }
 
 // install rechecks the deadline after the durable write so an admission that
@@ -161,9 +176,12 @@ func (a *admissionState) snapshot() admissionSnapshot {
 func (a *admissionState) install(rec admissionRecord) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || !time.Now().Before(a.deadline) {
+	now := time.Now()
+	if a.closed || !now.Before(effectiveDeadline(a.idle, a.deadline, a.hardDeadline)) ||
+		!now.Before(rec.Deadline) {
 		return false
 	}
+	a.idle = false
 	a.bound = true
 	a.binding = rec.Binding
 	a.revision = rec.Revision
@@ -187,11 +205,21 @@ func (a *admissionState) close() {
 	}
 }
 
-func (a *admissionState) activeDeadline() (time.Time, bool) {
+type leaseGeneration struct {
+	LeaseID    string `json:"leaseId,omitempty"`
+	Generation int64  `json:"generation,omitempty"`
+}
+
+func (a *admissionState) activeDeadline(expected leaseGeneration) (time.Time, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.bound || a.closed || !time.Now().Before(a.deadline) {
 		return time.Time{}, false
+	}
+	if a.reusable || expected.LeaseID != "" || expected.Generation != 0 {
+		if expected.LeaseID != a.binding.LeaseID || expected.Generation != a.binding.Generation {
+			return time.Time{}, false
+		}
 	}
 	return a.deadline, true
 }
@@ -202,60 +230,37 @@ func (b *boundary) watchDeadline() {
 	a := b.admission
 	for {
 		a.mu.Lock()
-		closed := a.closed
-		deadline := a.deadline
-		a.mu.Unlock()
-		if closed {
-			log.Printf("admission closed; exiting the entire instance")
+		deadline := effectiveDeadline(a.idle, a.deadline, a.hardDeadline)
+		if a.closed || !time.Now().Before(deadline) {
+			a.closed = true
+			a.mu.Unlock()
+			log.Print("guard instance lifetime ended")
 			os.Exit(0)
 		}
-		wait := time.Until(deadline)
-		if wait <= 0 {
-			a.mu.Lock()
-			if a.closed || !time.Now().Before(a.deadline) {
-				a.closed = true
-				a.mu.Unlock()
-				log.Printf("admission deadline reached; closing the entire instance")
-				os.Exit(0)
-			}
-			a.mu.Unlock()
-			continue
-		}
-		timer := time.NewTimer(wait)
+		a.mu.Unlock()
+		timer := time.NewTimer(time.Until(deadline))
 		select {
 		case <-timer.C:
-			a.mu.Lock()
-			if a.closed || !time.Now().Before(a.deadline) {
-				a.closed = true
-				a.mu.Unlock()
-				log.Printf("admission deadline reached; closing the entire instance")
-				os.Exit(0)
-			}
-			a.mu.Unlock()
 		case <-a.wake:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
+			timer.Stop()
 		}
 	}
 }
 
 type operationRecord struct {
-	OperationID       string     `json:"operationId"`
-	Kind              string     `json:"kind"`
-	PayloadHash       string     `json:"payloadHash"`
-	State             string     `json:"state"`
-	AcceptedAt        time.Time  `json:"acceptedAt"`
-	DispatchStartedAt *time.Time `json:"dispatchStartedAt,omitempty"`
-	FinishedAt        *time.Time `json:"finishedAt,omitempty"`
-	HTTPStatus        int        `json:"httpStatus,omitempty"`
-	ContentType       string     `json:"contentType,omitempty"`
-	Output            string     `json:"output,omitempty"`
-	Truncated         bool       `json:"truncated,omitempty"`
-	Error             string     `json:"error,omitempty"`
+	Lease             leaseGeneration `json:"lease,omitempty"`
+	OperationID       string          `json:"operationId"`
+	Kind              string          `json:"kind"`
+	PayloadHash       string          `json:"payloadHash"`
+	State             string          `json:"state"`
+	AcceptedAt        time.Time       `json:"acceptedAt"`
+	DispatchStartedAt *time.Time      `json:"dispatchStartedAt,omitempty"`
+	FinishedAt        *time.Time      `json:"finishedAt,omitempty"`
+	HTTPStatus        int             `json:"httpStatus,omitempty"`
+	ContentType       string          `json:"contentType,omitempty"`
+	Output            string          `json:"output,omitempty"`
+	Truncated         bool            `json:"truncated,omitempty"`
+	Error             string          `json:"error,omitempty"`
 }
 
 type ledger struct {
@@ -402,11 +407,13 @@ type preparedDispatch struct {
 }
 
 type boundary struct {
-	admission  *admissionState
-	ledger     *ledger
-	execdPID   int
-	client     *http.Client
-	admitMutex sync.Mutex
+	admission         *admissionState
+	ledger            *ledger
+	execdPID          int
+	client            *http.Client
+	admitMutex        sync.Mutex
+	dispatchMutex     sync.RWMutex
+	uncertainDispatch atomic.Bool
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -417,14 +424,17 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func (b *boundary) health(w http.ResponseWriter, _ *http.Request) {
 	snapshot := b.admission.snapshot()
+	now := time.Now()
+	deadline := effectiveDeadline(snapshot.idle, snapshot.deadline, b.admission.hardDeadline)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"closed":       snapshot.closed || !time.Now().Before(snapshot.deadline),
+		"closed":       snapshot.closed || !now.Before(deadline),
 		"bound":        snapshot.bound,
+		"idle":         snapshot.idle,
 		"deadline":     snapshot.deadline,
 		"hardDeadline": b.admission.hardDeadline,
 		"revision":     snapshot.revision,
 		"execdPID":     b.execdPID,
-		"observedAt":   time.Now(),
+		"observedAt":   now,
 	})
 }
 
@@ -453,13 +463,24 @@ func (b *boundary) admit(w http.ResponseWriter, r *http.Request) {
 	defer b.admitMutex.Unlock()
 	now = time.Now()
 	current := b.admission.snapshot()
-	if current.closed || !now.Before(current.deadline) {
+	if current.closed || !now.Before(effectiveDeadline(current.idle, current.deadline, b.admission.hardDeadline)) {
 		http.Error(w, "admission is closed", http.StatusConflict)
 		return
 	}
 	replayed := false
 	switch {
+	case current.idle:
+		if next.SandboxID != current.binding.SandboxID || next.RuntimeBootID != current.binding.RuntimeBootID ||
+			next.Generation != current.lastGeneration+1 || next.LeaseID == current.binding.LeaseID || request.Revision != 1 {
+			http.Error(w, "invalid next admission generation", http.StatusConflict)
+			return
+		}
 	case !current.bound:
+		if b.admission.reusable &&
+			(current.binding.Generation != 0 || request.Revision != 1 || next.Generation != 1) {
+			http.Error(w, "invalid initial admission generation", http.StatusConflict)
+			return
+		}
 	case next != current.binding:
 		http.Error(w, "binding does not match the active admission", http.StatusConflict)
 		return
@@ -507,10 +528,151 @@ func (b *boundary) admit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"accepted": true, "replayed": replayed,
-		"revision": record.Revision, "deadline": record.Deadline,
-		"bound": true, "closed": false, "observedAt": time.Now(),
+		"accepted": true,
+		"replayed": replayed,
+		"podUid": os.Getenv(
+			"SANDBOX_POD_UID",
+		),
+		"generation": record.Binding.Generation,
+		"leaseId":    record.Binding.LeaseID,
+		"revision":   record.Revision,
+		"deadline":   record.Deadline,
+		"bound":      true,
+		"closed":     false,
+		"observedAt": time.Now(),
 	})
+}
+
+func (b *boundary) idle(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		leaseGeneration
+		PodUID string `json:"podUid"`
+	}
+	if err := decode(w, r, &request); err != nil {
+		http.Error(w, "invalid idle request", http.StatusBadRequest)
+		return
+	}
+	b.admitMutex.Lock()
+	defer b.admitMutex.Unlock()
+	current := b.admission.snapshot()
+	if !b.admission.reusable || current.closed || request.PodUID == "" ||
+		request.PodUID != os.Getenv("SANDBOX_POD_UID") ||
+		request.LeaseID != current.binding.LeaseID ||
+		request.Generation != current.binding.Generation ||
+		(!current.bound && !current.idle) {
+		http.Error(w, "idle does not match the current generation", http.StatusConflict)
+		return
+	}
+	if !current.idle {
+		b.admission.mu.Lock()
+		if b.admission.closed || !time.Now().Before(current.deadline) {
+			b.admission.mu.Unlock()
+			http.Error(w, "admission expired before idle", http.StatusConflict)
+			return
+		}
+		b.admission.bound = false
+		b.admission.mu.Unlock()
+		b.dispatchMutex.Lock()
+		defer b.dispatchMutex.Unlock()
+		if b.uncertainDispatch.Load() {
+			http.Error(w, "cannot confirm dispatch completion", http.StatusInternalServerError)
+			return
+		}
+		if err := stopWorkloads(r.Context()); err != nil {
+			http.Error(w, "cannot confirm workload process cleanup", http.StatusInternalServerError)
+			return
+		}
+		record := admissionRecord{
+			Idle:           true,
+			LastGeneration: current.binding.Generation,
+			Binding:        current.binding,
+			Revision:       current.revision,
+			Deadline:       current.deadline,
+			RequestKey:     current.requestKey,
+			AcceptedAt:     current.acceptedAt,
+		}
+		if err := writeJSONAtomic(admissionFile, record); err != nil {
+			http.Error(w, "idle receipt is not durable", http.StatusInternalServerError)
+			return
+		}
+		b.admission.mu.Lock()
+		if b.admission.closed || !time.Now().Before(current.deadline) {
+			b.admission.mu.Unlock()
+			http.Error(w, "admission expired while entering idle", http.StatusConflict)
+			return
+		}
+		b.admission.idle = true
+		b.admission.lastGeneration = record.LastGeneration
+		b.admission.mu.Unlock()
+		select {
+		case b.admission.wake <- struct{}{}:
+		default:
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"podUid": request.PodUID, "generation": request.Generation, "leaseId": request.LeaseID, "idle": true,
+	})
+}
+
+// The helper signals only processes it can reach as the unprivileged workload
+// UID. The private PID namespace keeps the signal scoped to this instance.
+func stopWorkloads(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for {
+		cmd := exec.CommandContext(ctx, "/guard", "stop-workloads")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+		if err := cmd.Run(); err != nil {
+			return err
+		}
+		running, err := workloadsRunning()
+		if err != nil || !running {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func workloadsRunning() (bool, error) {
+	processes, err := os.ReadDir("/proc")
+	if err != nil {
+		return false, err
+	}
+	for _, process := range processes {
+		if _, err := strconv.Atoi(process.Name()); err != nil {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join("/proc", process.Name(), "status"))
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		var alive, workload bool
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			switch fields[0] {
+			case "State:":
+				alive = fields[1] != "Z" && fields[1] != "X"
+			case "Uid:":
+				for _, uid := range fields[1:] {
+					workload = workload || uid == "65534"
+				}
+			}
+		}
+		if alive && workload {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (b *boundary) readAdmission(w http.ResponseWriter, r *http.Request) {
@@ -596,6 +758,7 @@ func prepareFile(content string) (*preparedDispatch, error) {
 
 func (b *boundary) handleCommand(w http.ResponseWriter, r *http.Request) {
 	var request struct {
+		leaseGeneration
 		OperationID string `json:"operationId"`
 		Script      string `json:"script"`
 	}
@@ -612,11 +775,19 @@ func (b *boundary) handleCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	b.execute(w, "command", request.OperationID, payloadHash("command", request.Script), dispatch)
+	b.execute(
+		w,
+		"command",
+		request.OperationID,
+		payloadHash("command", request.Script),
+		dispatch,
+		request.leaseGeneration,
+	)
 }
 
 func (b *boundary) handleFileWrite(w http.ResponseWriter, r *http.Request) {
 	var request struct {
+		leaseGeneration
 		OperationID string `json:"operationId"`
 		Content     string `json:"content"`
 	}
@@ -629,25 +800,43 @@ func (b *boundary) handleFileWrite(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	b.execute(w, "file-write", request.OperationID, payloadHash("file-write", request.Content), dispatch)
+	b.execute(
+		w,
+		"file-write",
+		request.OperationID,
+		payloadHash("file-write", request.Content),
+		dispatch,
+		request.leaseGeneration,
+	)
 }
 
-func (b *boundary) execute(w http.ResponseWriter, kind, operationID, hash string, dispatch *preparedDispatch) {
+func (b *boundary) execute(
+	w http.ResponseWriter,
+	kind, operationID, hash string,
+	dispatch *preparedDispatch,
+	lease leaseGeneration,
+) {
 	if !operationIDPattern.MatchString(operationID) {
 		http.Error(w, "operationId must be 1-64 safe characters", http.StatusBadRequest)
 		return
 	}
-	if _, ok := b.admission.activeDeadline(); !ok {
+	if _, ok := b.admission.activeDeadline(lease); !ok {
 		http.Error(w, "admission is not active; execution cannot resume", http.StatusConflict)
 		return
 	}
 	lock := b.ledger.lockFor(operationID)
 	lock.Lock()
 	defer lock.Unlock()
+	b.dispatchMutex.RLock()
+	defer b.dispatchMutex.RUnlock()
+	if _, ok := b.admission.activeDeadline(lease); !ok {
+		http.Error(w, "admission changed before dispatch", http.StatusConflict)
+		return
+	}
 
 	record, exists := b.ledger.get(operationID)
 	if exists {
-		if record.Kind != kind || record.PayloadHash != hash {
+		if record.Lease != lease || record.Kind != kind || record.PayloadHash != hash {
 			http.Error(w, "operationId reused with different parameters", http.StatusConflict)
 			return
 		}
@@ -670,6 +859,7 @@ func (b *boundary) execute(w http.ResponseWriter, kind, operationID, hash string
 	} else {
 		record = operationRecord{
 			OperationID: operationID,
+			Lease:       lease,
 			Kind:        kind,
 			PayloadHash: hash,
 			AcceptedAt:  time.Now(),
@@ -694,7 +884,7 @@ func (b *boundary) execute(w http.ResponseWriter, kind, operationID, hash string
 		return
 	}
 
-	deadline, ok := b.admission.activeDeadline()
+	deadline, ok := b.admission.activeDeadline(lease)
 	if !ok {
 		record.State = stateFailed
 		record.Error = "expired before dispatch"
@@ -720,6 +910,7 @@ func (b *boundary) execute(w http.ResponseWriter, kind, operationID, hash string
 	request.Header.Set("Content-Type", dispatch.contentType)
 	response, err := b.client.Do(request)
 	if err != nil {
+		b.uncertainDispatch.Store(true)
 		b.finishUnknown(&record, "dispatch outcome unknown: "+err.Error())
 		http.Error(w, "operation outcome unknown; query the original operation", http.StatusBadGateway)
 		return
@@ -727,6 +918,7 @@ func (b *boundary) execute(w http.ResponseWriter, kind, operationID, hash string
 	defer response.Body.Close()
 	data, truncated, err := readBounded(response.Body)
 	if err != nil {
+		b.uncertainDispatch.Store(true)
 		b.finishUnknown(&record, "incomplete dispatch response: "+err.Error())
 		http.Error(w, "operation outcome unknown; query the original operation", http.StatusBadGateway)
 		return
@@ -814,6 +1006,8 @@ func (b *boundary) serve(w http.ResponseWriter, r *http.Request) {
 		b.admit(w, r)
 	case "/admission/read":
 		b.readAdmission(w, r)
+	case "/idle":
+		b.idle(w, r)
 	case "/stop":
 		var request struct {
 			PodUID string `json:"podUid"`
@@ -826,7 +1020,9 @@ func (b *boundary) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "pod uid mismatch", http.StatusConflict)
 			return
 		}
+		b.admitMutex.Lock()
 		b.admission.close()
+		b.admitMutex.Unlock()
 		w.WriteHeader(http.StatusOK)
 	case "/operation":
 		b.readOperation(w, r)
@@ -905,6 +1101,7 @@ func serve(seconds int) error {
 	}
 	state := &admissionState{
 		hardDeadline: hardDeadline,
+		reusable:     os.Getenv("SANDBOX_REUSABLE") == "true",
 		deadline:     hardDeadline,
 		wake:         make(chan struct{}, 1),
 	}
@@ -980,6 +1177,16 @@ func serve(seconds int) error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "stop-workloads" && os.Geteuid() == 65534 {
+		if err := syscall.Kill(
+			-1,
+			syscall.SIGKILL,
+		); err != nil && !errors.Is(err, syscall.ESRCH) &&
+			!errors.Is(err, syscall.EPERM) {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "serve" {
 		seconds, err := strconv.Atoi(os.Args[2])
 		if err == nil {

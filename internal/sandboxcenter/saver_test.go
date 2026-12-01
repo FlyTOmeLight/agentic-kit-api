@@ -94,9 +94,9 @@ func TestSaveRequiresStoppedBlockedSandbox(t *testing.T) {
 	if err := store.recordPhysicalIdentity(ctx, sandbox.ID, "pod-1", "pvc-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ActivateForRun(
+	if _, _, err := store.ActivateForRun(
 		ctx,
-		sandbox.ID,
+		*sandbox,
 		"pod-1",
 		in.RunID,
 		in.WorkerID,
@@ -116,7 +116,7 @@ func TestSaveRequiresStoppedBlockedSandbox(t *testing.T) {
 	if err := service.Save(ctx, *active); !errors.Is(err, ErrConflict) {
 		t.Fatalf("save on active sandbox: %v", err)
 	}
-	blocked, err := store.release(ctx, sandbox.ID, "")
+	blocked, err := store.Release(ctx, sandbox.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,9 +151,9 @@ func TestConfirmRequiredSaveAcceptsLayerfsCheckpoint(t *testing.T) {
 	if err := store.recordPhysicalIdentity(ctx, sandbox.ID, "pod-1", "pvc-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ActivateForRun(
+	if _, _, err := store.ActivateForRun(
 		ctx,
-		sandbox.ID,
+		*sandbox,
 		"pod-1",
 		in.RunID,
 		in.WorkerID,
@@ -162,7 +162,7 @@ func TestConfirmRequiredSaveAcceptsLayerfsCheckpoint(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	blocked, err := store.release(ctx, sandbox.ID, "")
+	blocked, err := store.Release(ctx, sandbox.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

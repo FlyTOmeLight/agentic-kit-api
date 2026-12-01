@@ -319,7 +319,7 @@ printf 'new contents\n' > /workspace/project/src/main.txt
 			t.Fatal(err)
 		}
 		shortService := NewService(store, shortProvider).WithCheckpoints(checkpoints)
-		if err := shortService.provision(ctx, target, acquireRequest{
+		if _, err := shortService.provision(ctx, target, acquireRequest{
 			WorkerID: input.WorkerID, RunID: input.RunID, RunEpoch: input.RunEpoch,
 			RequestKey: input.RequestKey, TTLSeconds: 600,
 		}); err == nil {

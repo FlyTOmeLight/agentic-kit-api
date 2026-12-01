@@ -57,6 +57,7 @@ func (c *sandboxClient) Exec(ctx context.Context, req *ExecSandboxRequest) (*San
 			if id := response.Header().Get("X-Sandbox-Operation-ID"); id != "" {
 				return &SandboxOperation{
 					ID:         id,
+					LeaseID:    req.LeaseID,
 					SandboxID:  req.ID,
 					RequestKey: req.RequestKey,
 					Status:     SandboxOpUnknown,
@@ -90,6 +91,18 @@ func (c *sandboxClient) Release(ctx context.Context, id string) (*Sandbox, error
 		http.MethodDelete,
 		"/v1/sandboxes/"+url.PathEscape(id),
 		nil,
+		nil,
+		http.StatusOK,
+	)
+}
+
+func (c *sandboxClient) ReleaseWithOptions(ctx context.Context, req *ReleaseSandboxRequest) (*Sandbox, error) {
+	return jsonResult[Sandbox](
+		ctx,
+		c.transport,
+		http.MethodPost,
+		"/v1/sandboxes/"+url.PathEscape(req.ID)+"/release",
+		req,
 		nil,
 		http.StatusOK,
 	)

@@ -54,6 +54,7 @@ type SubmissionFacts struct {
 	Owner           string
 	SessionID       string
 	SessionAgentID  string
+	GoalID          string
 	Kind            SubmitKind
 	Query           string
 	ExecutionSpec   ExecutionSpec

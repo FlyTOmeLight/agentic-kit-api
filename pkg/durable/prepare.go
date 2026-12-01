@@ -124,7 +124,7 @@ func PrepareApplicationSubmission(
 		spec.Skills = execution.CloneSkills(facts.Skills)
 		needsFilesystem := len(spec.Toolsets) > 0 || anySubAgentHasToolsets(facts.SubAgents)
 		if needsFilesystem {
-			if spec.Filesystem == nil ||
+			if spec.Filesystem == nil || spec.Filesystem.Validate() != nil ||
 				(spec.Filesystem.Provider != "AIO" && spec.Filesystem.Provider != "Sandbox") ||
 				!validEndpoint(spec.Filesystem.URL) ||
 				spec.Filesystem.TokenEnv == "" ||
@@ -183,10 +183,7 @@ func anySubAgentHasToolsets(subAgents []execution.SubAgentSnapshot) bool {
 }
 
 // bindForkRestoreCheckpoint auto-binds a forked session's LayerFS restore
-// source into the frozen run spec until this forked session produces its own
-// confirmed sandbox checkpoint. Workspace and profile compatibility are checked
-// strictly so incompatible requests fail with ErrConflict instead of dropping
-// the workspace silently.
+// source into the frozen run spec until the branch has a workspace of its own.
 func bindForkRestoreCheckpoint(
 	tx *gorm.DB,
 	owner, sessionID string,
@@ -194,12 +191,12 @@ func bindForkRestoreCheckpoint(
 ) error {
 	var sessionRow table.Session
 	if err := table.TenantQuery(tx.Statement.Context, tx).
-		Select("restore_from_sandbox_id", "restore_from_profile_id").
+		Select("parent_session_id", "restore_from_sandbox_id", "restore_from_profile_id").
 		Where("id = ? AND owner_id = ?", sessionID, owner).
 		Take(&sessionRow).Error; err != nil {
 		return recordError(err)
 	}
-	if sessionRow.RestoreFromSandboxID == "" {
+	if sessionRow.ParentSessionID == "" {
 		return nil
 	}
 	var ownInFlight int64
@@ -216,18 +213,27 @@ func bindForkRestoreCheckpoint(
 	if ownInFlight > 0 {
 		return ErrConflict
 	}
-	var ownConfirmed int64
+	var ownWorkspace int64
 	if err := tx.Raw(
 		`SELECT COUNT(*)
 		 FROM durable_run AS r
 		 JOIN durable_run_environment AS e ON e.run_id = r.id AND e.run_epoch = r.epoch
-		 WHERE r.session_id = ? AND r.owner_id = ? AND r.status = ?
-		   AND e.status = ? AND e.saved_checkpoint <> '' AND e.sandbox_id <> ''`,
-		sessionID, owner, Completed, EnvironmentReleased,
-	).Scan(&ownConfirmed).Error; err != nil {
+		 WHERE r.session_id = ? AND r.owner_id = ? AND e.sandbox_id <> ''
+		   AND (
+			(e.status = ? AND (
+				? OR r.spec->'filesystem'->'persistWorkspace' = 'true'::jsonb
+				OR COALESCE(r.spec->'filesystem'->>'restoreFromSandboxId', '') <> '' OR r.goal_id <> ''))
+			OR (e.status = ? AND e.saved_checkpoint <> '')
+		   )`,
+		sessionID, owner, EnvironmentIdle, sessionRow.RestoreFromSandboxID != "", EnvironmentReleased,
+	).Scan(&ownWorkspace).Error; err != nil {
 		return err
 	}
-	if ownConfirmed > 0 {
+	if ownWorkspace > 0 {
+		filesystem.PersistWorkspace = true
+		return nil
+	}
+	if sessionRow.RestoreFromSandboxID == "" {
 		return nil
 	}
 	ws := path.Clean(filesystem.Workspace)
@@ -242,6 +248,7 @@ func bindForkRestoreCheckpoint(
 		return ErrConflict
 	}
 	filesystem.RestoreFromSandboxID = sessionRow.RestoreFromSandboxID
+	filesystem.PersistWorkspace = true
 	return nil
 }
 
@@ -424,7 +431,10 @@ func freezeContext(
 	if err != nil {
 		return execution.ContextSnapshot{}, err
 	}
-	files, err := loadSessionFileIndex(tx, facts.Owner, facts.SessionID, spec.Filesystem)
+	files, err := loadSessionFileIndex(
+		tx, facts.Owner, facts.SessionID, spec.Filesystem,
+		facts.GoalID != "" || facts.ExecutionSpec.GoalID != "",
+	)
 	if err != nil {
 		return execution.ContextSnapshot{}, err
 	}

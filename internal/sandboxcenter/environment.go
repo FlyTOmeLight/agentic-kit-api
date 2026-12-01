@@ -17,6 +17,7 @@ import (
 const (
 	envStatusPreparing = "Preparing"
 	envStatusActive    = "Active"
+	envStatusIdle      = "Idle"
 	envStatusReleased  = "Released"
 	envStatusLost      = "Lost"
 )
@@ -55,14 +56,21 @@ func (s *Store) CloseEnvironmentsForSandbox(ctx context.Context, sandboxID strin
 		default:
 			return ErrConflict
 		}
+		unfinished := []string{envStatusPreparing, envStatusActive, envStatusIdle}
 		return tx.Model(&table.RunEnvironment{}).
-			Where("sandbox_id = ? AND (status IN ? OR (status = ? AND saved_checkpoint = '' AND ? <> ''))",
-				sandboxID, []string{envStatusPreparing, envStatusActive}, status, checkpoint).
+			Where(`sandbox_id = ? AND (status IN ? OR (status = ? AND (
+				(generation = ? AND saved_checkpoint = '' AND ? <> '') OR
+				(generation < ? AND saved_checkpoint <> '')
+			)))`, sandboxID, unfinished, status, sandbox.Generation, checkpoint, sandbox.Generation).
 			Updates(map[string]any{
-				"status":           status,
-				"saved_checkpoint": checkpoint,
-				"released_at":      gorm.Expr("COALESCE(released_at, clock_timestamp())"),
-				"updated_at":       gorm.Expr("clock_timestamp()"),
+				"status": status,
+				"saved_checkpoint": gorm.Expr(
+					"CASE WHEN generation = ? THEN ? ELSE '' END",
+					sandbox.Generation,
+					checkpoint,
+				),
+				"released_at": gorm.Expr("COALESCE(released_at, clock_timestamp())"),
+				"updated_at":  gorm.Expr("clock_timestamp()"),
 			}).Error
 	})
 }

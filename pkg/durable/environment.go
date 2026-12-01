@@ -14,6 +14,7 @@ import (
 const (
 	EnvironmentPreparing = "Preparing"
 	EnvironmentActive    = "Active"
+	EnvironmentIdle      = "Idle"
 	EnvironmentReleased  = "Released"
 	EnvironmentLost      = "Lost"
 )
@@ -149,6 +150,23 @@ func (s *Store) ActivateEnvironment(
 		return nil, err
 	}
 	return environmentFromRow(row), tx.Commit().Error
+}
+
+// AbandonPreparingEnvironment closes an acquire intent that has no sandbox binding.
+func (s *Store) AbandonPreparingEnvironment(ctx context.Context, l Lease, requestKey string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := lockLease(ctx, tx, l); err != nil {
+			return err
+		}
+		return tx.Model(&table.RunEnvironment{}).
+			Where("run_id = ? AND request_key = ? AND status = ? AND sandbox_id = ''",
+				l.RunID, requestKey, EnvironmentPreparing).
+			Updates(map[string]any{
+				"status":      EnvironmentLost,
+				"released_at": gorm.Expr("clock_timestamp()"),
+				"updated_at":  gorm.Expr("clock_timestamp()"),
+			}).Error
+	})
 }
 
 // GetEnvironment returns the environment record for an acquire request key.

@@ -64,6 +64,10 @@ Run 锁保护执行步骤，Session 锁保护消息编号。提交持有 Session
 | 等待澄清时重启 | 保持等待；用户回答提交后重新排队 |
 | 完成状态提交，Redis 不可用 | Outbox 重试，API 仍从数据库返回完成状态和事件 |
 
+工作区尚未就绪时，持有效执行租约的调用方可用 `Store.Defer` 保存状态、释放 claim 并设置下次可领取时间。`Claim` 递增的本次 attempt 会被抵消，新的 claim 仍递增 epoch。等待时间达到 Run deadline 时，在同一事务写入 `Failed`。排队与失败分别写入 `RunDeferred` 和 `RunFailed`，由现有事件发布流程处理。
+
+同一 Run 的新 epoch 可用 `Store.AbandonPreparingEnvironment` 把未绑定物理沙箱的准备记录关闭为 `Lost`。Goal 续轮继续等待当前 epoch 的未决环境，以及任何 epoch 已绑定物理沙箱的未决环境。
+
 工具执行与本地数据库事务不能跨服务原子提交。Idempotent 策略必须由下游真正实现操作编号去重；加 HTTP header 本身不构成幂等。当前新配置接受通用 HTTP 工具与标准 Streamable HTTP MCP 服务，未接入的 AppForge 专有协议不作为可执行能力接受。
 
 NeedsReview 接口要求用户提供已经确认的外部结果；它不是“无条件重跑”按钮。人工确认、取消同样写事件。取消阻止后续状态提交和自动领取，但不会撤销已经完成的外部操作。

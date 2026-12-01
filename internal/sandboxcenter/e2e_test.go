@@ -65,7 +65,7 @@ func TestSandboxLifecycleE2E(t *testing.T) {
 		}
 	})
 
-	if err := svc.provision(ctx, sb, acquireRequest{
+	if _, err := svc.provision(ctx, sb, acquireRequest{
 		TTLSeconds: 3600,
 		WorkerID:   in.WorkerID,
 		RequestKey: in.RequestKey,
@@ -213,7 +213,7 @@ func TestCompletedEvaluationRenewalE2E(t *testing.T) {
 			}
 		}
 	})
-	if err := NewService(store, provider).provision(ctx, sb, acquireRequest{
+	if _, err := NewService(store, provider).provision(ctx, sb, acquireRequest{
 		TTLSeconds: 20,
 		WorkerID:   in.WorkerID,
 		RequestKey: in.RequestKey,

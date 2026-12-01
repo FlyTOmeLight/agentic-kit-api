@@ -59,6 +59,7 @@ func RegisterStoreRoutes(v1 *core.RouterGroup, store *Store) {
 	g.POST("/:id/operations", h.exec)
 	g.GET("/:id/operations/:opID", h.getOperation)
 	g.DELETE("/:id", h.release)
+	g.POST("/:id/release", h.release)
 }
 
 func (h *Controller) RegisterRoutes(v1 *core.RouterGroup) {
@@ -69,6 +70,7 @@ func (h *Controller) RegisterRoutes(v1 *core.RouterGroup) {
 	g.POST("/:id/operations", h.exec)
 	g.GET("/:id/operations/:opID", h.getOperation)
 	g.DELETE("/:id", h.release)
+	g.POST("/:id/release", h.release)
 }
 
 func respondErr(c *core.Context, err error) {
@@ -95,6 +97,10 @@ func respondErr(c *core.Context, err error) {
 }
 
 type acquireRequest struct {
+	ProjectID            string `json:"projectId,omitempty"`
+	SessionID            string `json:"sessionId,omitempty"`
+	ReuseSession         bool   `json:"reuseSession,omitempty"`
+	IdleTTLSeconds       int64  `json:"idleTTLSeconds,omitempty"`
 	TenantID             string `json:"tenantId"`
 	OwnerID              string `json:"ownerId"`
 	RequestKey           string `json:"requestKey"`
@@ -109,7 +115,7 @@ type acquireRequest struct {
 
 // acquire 申请沙箱。
 // @Summary 申请沙箱
-// @Description 按 (ownerId, requestKey) 幂等；首次申请会调度 Pod 并激活租约。
+// @Description 单次沙箱按 (ownerId, requestKey) 幂等。会话热复用按 (runId, runEpoch, requestKey) 返回原租约，首次申请调度 Pod，后续可绑定到空闲工作区。
 // @Tags Sandbox
 // @Accept json
 // @Produce json
@@ -134,7 +140,50 @@ func (h *Controller) acquire(c *core.Context) {
 			return
 		}
 	}
-	sb, _, err := h.service.store.Acquire(ctx, AcquireInput{
+	input := req.input()
+	input.maxLifetime = h.service.provider.cfg.MaxLifetime
+	sb, lease, err := h.service.store.Acquire(ctx, input)
+	if err != nil {
+		respondErr(c, err)
+		return
+	}
+	if sb.Status == SandboxStatusProvisioning {
+		lease, err = h.service.provision(ctx, sb, req)
+		if err != nil {
+			respondErr(c, err)
+			return
+		}
+		sb, err = h.service.store.GetSandbox(ctx, sb.ID)
+		if err != nil {
+			respondErr(c, err)
+			return
+		}
+	}
+	if lease.ID == "" && sb.LeaseID != "" {
+		lease, err = h.service.store.GetLease(ctx, sb.LeaseID)
+		if err != nil {
+			respondErr(c, err)
+			return
+		}
+	}
+	if sb.Reusable && sb.Status == SandboxStatusRebinding && lease.ID == sb.LeaseID &&
+		lease.SandboxGeneration == sb.Generation {
+		sb, err = h.service.finishRebinding(ctx, *sb, *lease)
+		if err != nil {
+			respondErr(c, err)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, acquiredView(sb, lease))
+}
+
+func (req acquireRequest) input() AcquireInput {
+	if req.TTLSeconds <= 0 {
+		req.TTLSeconds = 3600
+	}
+	return AcquireInput{
+		ProjectID: req.ProjectID, SessionID: req.SessionID,
+		ReuseSession: req.ReuseSession, IdleTTLSeconds: req.IdleTTLSeconds,
 		TenantID:             req.TenantID,
 		OwnerID:              req.OwnerID,
 		RequestKey:           req.RequestKey,
@@ -145,39 +194,67 @@ func (h *Controller) acquire(c *core.Context) {
 		RequiredSave:         req.RequiredSave,
 		RestoreFromSandboxID: req.RestoreFromSandboxID,
 		HardExpiresAt:        time.Now().Add(time.Duration(req.TTLSeconds) * time.Second).UTC(),
-	})
+	}
+}
+
+func acquiredView(sb *Sandbox, lease *Lease) sandboxView {
+	view := sandboxView{Sandbox: sb}
+	if lease != nil && lease.ID != "" {
+		view.Lease = lease
+		view.Reused = sb.Reusable && lease.SandboxGeneration > 1
+		view.ResolvedRestoreSandboxID = lease.ResolvedRestoreSandboxID
+	}
+	return view
+}
+
+func (s *Service) finishRebinding(ctx context.Context, sb Sandbox, lease Lease) (*Sandbox, error) {
+	req := admissionRequest{
+		SandboxID: sb.ID, RuntimeBootID: sb.ID, AdmissionEpoch: 1,
+		RunID: lease.HolderRunID, Epoch: lease.HolderRunEpoch, FencingToken: lease.HolderRunEpoch,
+		WorkerID: lease.WorkerID, LeaseID: lease.ID, Generation: lease.SandboxGeneration,
+		Revision: lease.Revision, Deadline: lease.HardExpiresAt, RequestKey: lease.AcquireKey,
+	}
+	if err := s.provider.admit(ctx, sb, req); err != nil {
+		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := s.store.release(recovery, sb); err != nil && !errors.Is(err, ErrConflict) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: guard admission failed: %v", ErrNotReady, err)
+	}
+	err := s.store.confirmRebinding(ctx, sb, lease)
+	if err != nil && !errors.Is(err, ErrConflict) {
+		return nil, err
+	}
+	fresh, err := s.store.GetSandbox(ctx, sb.ID)
 	if err != nil {
-		respondErr(c, err)
-		return
+		return nil, err
 	}
-	if sb.Status == SandboxStatusProvisioning {
-		if err := h.service.provision(ctx, sb, req); err != nil {
-			respondErr(c, err)
-			return
+	if fresh.Status != SandboxStatusActive || fresh.Generation != sb.Generation || fresh.LeaseID != lease.ID {
+		if fresh.Status == SandboxStatusRebinding && fresh.Version == sb.Version {
+			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, err := s.store.release(recovery, sb); err != nil && !errors.Is(err, ErrConflict) {
+				return nil, err
+			}
 		}
-		fresh, err := h.service.store.GetSandbox(ctx, sb.ID)
-		if err != nil {
-			respondErr(c, err)
-			return
-		}
-		sb = fresh
+		return nil, ErrNotReady
 	}
-	lease, _ := h.service.store.GetLease(ctx, sb.LeaseID)
-	c.JSON(http.StatusOK, sandboxView{Sandbox: sb, Lease: lease})
+	return fresh, nil
 }
 
 // provision schedules the pod, then durably activates the sandbox. If the pod
 // comes up but Activate fails we leave the pod for reconciliation (phase 2
 // keeps this synchronous; the reconciler is stage 3).
-func (s *Service) provision(ctx context.Context, sb *Sandbox, req acquireRequest) error {
+func (s *Service) provision(ctx context.Context, sb *Sandbox, req acquireRequest) (*Lease, error) {
 	if sb.ResumeCheckpoint != "" {
 		if err := s.checkpointConfig.valid(); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	auth, err := s.store.AuthorizeRun(ctx, sb.OwnerID, req.RunID, req.WorkerID, req.RunEpoch)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	requested := time.Now().Add(time.Duration(req.TTLSeconds) * time.Second).UTC()
 	requested = clampToRunAuth(requested, auth)
@@ -196,45 +273,51 @@ func (s *Service) provision(ctx context.Context, sb *Sandbox, req acquireRequest
 		RuntimeBootID:  sb.ID,
 		Revision:       1,
 		Deadline:       deadline,
-		RequestKey:     req.RequestKey,
+		RequestKey:     sb.RequestKey,
 	}
 	if sb.RequiredSave {
 		workspaceUID, err := s.provider.ensureWorkspace(ctx, *sb)
 		if err != nil {
-			return fmt.Errorf("provision workspace: %w", err)
+			return nil, fmt.Errorf("provision workspace: %w", err)
 		}
 		if err := s.store.recordPhysicalIdentity(ctx, sb.ID, sb.PodUID, workspaceUID); err != nil {
-			return err
+			return nil, err
 		}
 		sb.WorkspaceUID = workspaceUID
 	}
 	podUID, err := s.provider.Provision(ctx, *sb, admission, s.checkpointConfig)
 	if err != nil {
-		return fmt.Errorf("provision pod: %w", err)
+		return nil, fmt.Errorf("provision pod: %w", err)
 	}
 	if err := s.store.recordPhysicalIdentity(ctx, sb.ID, podUID, sb.WorkspaceUID); err != nil {
-		return err
+		return nil, err
 	}
 	sb.PodUID = podUID
 	if err := s.provider.waitReady(ctx, *sb); err != nil {
-		return err
+		return nil, err
 	}
-	lease, err := s.store.ActivateForRun(ctx, sb.ID, podUID, runID, req.WorkerID, req.RunEpoch, deadline)
+	lease, _, err := s.store.ActivateForRun(ctx, *sb, podUID, runID, req.WorkerID, req.RunEpoch, deadline)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if sb.Reusable {
+		return lease, nil // The caller publishes Active after the Guard confirms the persisted binding.
 	}
 	// Now that the lease fact is durable, admit the real lease into the guard.
 	admission.LeaseID = lease.ID
+	admission.Generation = lease.SandboxGeneration
 	admission.Deadline = lease.HardExpiresAt
 	if err := s.provider.admit(ctx, *sb, admission); err != nil {
-		return fmt.Errorf("admit lease into guard: %w", err)
+		return nil, fmt.Errorf("admit lease into guard: %w", err)
 	}
-	return nil
+	return lease, nil
 }
 
 type sandboxView struct {
-	Sandbox *Sandbox `json:"sandbox"`
-	Lease   *Lease   `json:"lease,omitempty"`
+	Reused                   bool     `json:"reused,omitempty"`
+	ResolvedRestoreSandboxID string   `json:"resolvedRestoreSandboxId,omitempty"`
+	Sandbox                  *Sandbox `json:"sandbox"`
+	Lease                    *Lease   `json:"lease,omitempty"`
 }
 
 // get 查询沙箱与当前租约。
@@ -266,6 +349,8 @@ func (h *Controller) get(c *core.Context) {
 }
 
 type renewRequest struct {
+	LeaseID    string `json:"leaseId,omitempty"`
+	Generation int64  `json:"generation,omitempty"`
 	ID         string `uri:"id"`
 	Revision   int64  `json:"revision"`
 	RequestKey string `json:"requestKey"`
@@ -295,6 +380,10 @@ func (h *Controller) renew(c *core.Context) {
 		respondErr(c, err)
 		return
 	}
+	if err := checkGeneration(*sb, req.LeaseID, req.Generation); err != nil {
+		respondErr(c, err)
+		return
+	}
 	if sb.LeaseID == "" {
 		respondErr(c, ErrNotReady)
 		return
@@ -307,10 +396,10 @@ func (h *Controller) renew(c *core.Context) {
 	if req.TTLSeconds <= 0 {
 		req.TTLSeconds = 3600
 	}
-	newDeadline := h.service.provider.LeaseDeadline(
-		lease.CreatedAt,
-		time.Now().Add(time.Duration(req.TTLSeconds)*time.Second).UTC(),
-	)
+	newDeadline := time.Now().Add(time.Duration(req.TTLSeconds) * time.Second).UTC()
+	if sb.MaxExpiresAt == nil {
+		newDeadline = h.service.provider.LeaseDeadline(lease.CreatedAt, newDeadline)
+	}
 	updated, replayed, err := h.service.store.Renew(
 		ctx,
 		lease.ID,
@@ -323,7 +412,7 @@ func (h *Controller) renew(c *core.Context) {
 		respondErr(c, err)
 		return
 	}
-	if !replayed {
+	if !replayed || sb.Reusable {
 		admission := admissionRequest{
 			SandboxID:      sb.ID,
 			RunID:          lease.HolderRunID,
@@ -352,6 +441,8 @@ func (h *Controller) renew(c *core.Context) {
 }
 
 type execRequest struct {
+	LeaseID            string `json:"leaseId,omitempty"`
+	Generation         int64  `json:"generation,omitempty"`
 	ID                 string `uri:"id"`
 	RequestKey         string `json:"requestKey"`
 	Script             string `json:"script"`
@@ -384,6 +475,10 @@ func (h *Controller) exec(c *core.Context) {
 	ctx := c.Request.Context()
 	sb, err := h.service.store.GetSandbox(ctx, req.ID)
 	if err != nil {
+		respondErr(c, err)
+		return
+	}
+	if err := checkGeneration(*sb, req.LeaseID, req.Generation); err != nil {
 		respondErr(c, err)
 		return
 	}
@@ -426,10 +521,7 @@ func (h *Controller) exec(c *core.Context) {
 			return
 		}
 	}
-	out, _, err := h.service.provider.guardCall(ctx, *sb, "/command", map[string]string{
-		"operationId": op.ID,
-		"script":      req.Script,
-	})
+	out, _, err := h.service.provider.guardCall(ctx, *sb, "/command", guardCommand(*sb, op.ID, req.Script))
 	if err != nil {
 		// Dispatch outcome is not knowable locally; the durable fact must say so.
 		_ = h.service.store.MarkOperationUnknown(ctx, op.ID, "dispatch outcome unknown: "+err.Error())
@@ -479,31 +571,66 @@ func (h *Controller) getOperation(c *core.Context) {
 		respondErr(c, err)
 		return
 	}
+	if op.SandboxID != req.ID {
+		respondErr(c, ErrNotFound)
+		return
+	}
 	c.JSON(http.StatusOK, op)
 }
 
-// release 关闭 admission 并回收 Pod。
+type ReleaseSandboxRequest struct {
+	ID                 string `json:"-" uri:"id"`
+	LeaseID            string `json:"leaseId,omitempty" form:"leaseId"`
+	Generation         int64  `json:"generation,omitempty" form:"generation"`
+	IdleTTLSeconds     int64  `json:"idleTTLSeconds,omitempty"`
+	ForceDestroy       bool   `json:"forceDestroy,omitempty"`
+	RunID              string `json:"runId,omitempty"`
+	RunEpoch           int64  `json:"runEpoch,omitempty"`
+	WorkerID           string `json:"workerId,omitempty"`
+	EvaluationWorkerID string `json:"evaluationWorkerId,omitempty"`
+	EvaluationEpoch    int64  `json:"evaluationEpoch,omitempty"`
+}
+
+// release closes the current admission and either parks or destroys the workspace.
 // @Summary 释放沙箱
 // @Tags Sandbox
+// @Accept json
 // @Produce json
 // @Param id path string true "沙箱 ID"
+// @Param request body sandboxcenter.ReleaseSandboxRequest true "交还参数"
 // @Success 200 {object} sandboxcenter.Sandbox
-// @Router /v1/sandboxes/{id} [delete]
+// @Failure 409 {object} serrors.Error "租约代际或状态冲突"
+// @Router /v1/sandboxes/{id}/release [post]
 func (h *Controller) release(c *core.Context) {
-	var req struct {
-		ID string `uri:"id"`
-	}
-	if err := binder.Bind(c, &req).All().Error(); err != nil {
+	var req ReleaseSandboxRequest
+	if err := bindRelease(c, &req); err != nil {
 		serrors.AbortWithError(c, err)
 		return
 	}
-	ctx := c.Request.Context()
-	sb, err := h.service.Release(ctx, req.ID)
+	sb, err := h.service.ReleaseWithOptions(c.Request.Context(), req)
 	if err != nil {
 		respondErr(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, sb)
+}
+
+// bindRelease binds the legacy DELETE form and the option-bearing POST body.
+// @Summary 销毁沙箱
+// @Tags Sandbox
+// @Produce json
+// @Param id path string true "沙箱 ID"
+// @Param leaseId query string false "可复用沙箱的当前租约"
+// @Param generation query int false "可复用沙箱的当前代际"
+// @Success 200 {object} sandboxcenter.Sandbox
+// @Failure 409 {object} serrors.Error "租约代际或状态冲突"
+// @Router /v1/sandboxes/{id} [delete]
+func bindRelease(c *core.Context, req *ReleaseSandboxRequest) error {
+	if c.Request.Method == http.MethodDelete {
+		req.ForceDestroy = true
+		return binder.Bind(c, req).Uri().Query().Error()
+	}
+	return binder.Bind(c, req).All().Error()
 }
 
 // storeController serves durable metadata without a runtime provider.
@@ -518,26 +645,12 @@ func (h *storeController) acquire(c *core.Context) {
 		serrors.AbortWithError(c, err)
 		return
 	}
-	if req.TTLSeconds <= 0 {
-		req.TTLSeconds = 3600
-	}
-	sb, _, err := h.store.Acquire(c.Request.Context(), AcquireInput{
-		TenantID:             req.TenantID,
-		OwnerID:              req.OwnerID,
-		RequestKey:           req.RequestKey,
-		ProfileID:            req.ProfileID,
-		WorkerID:             req.WorkerID,
-		RunID:                req.RunID,
-		RunEpoch:             req.RunEpoch,
-		RequiredSave:         req.RequiredSave,
-		RestoreFromSandboxID: req.RestoreFromSandboxID,
-		HardExpiresAt:        time.Now().Add(time.Duration(req.TTLSeconds) * time.Second).UTC(),
-	})
+	sb, lease, err := h.store.Acquire(c.Request.Context(), req.input())
 	if err != nil {
 		respondErr(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, sandboxView{Sandbox: sb})
+	c.JSON(http.StatusOK, acquiredView(sb, lease))
 }
 
 func (h *storeController) get(c *core.Context) {
@@ -569,6 +682,10 @@ func (h *storeController) renew(c *core.Context) {
 	ctx := c.Request.Context()
 	sb, err := h.store.GetSandbox(ctx, req.ID)
 	if err != nil {
+		respondErr(c, err)
+		return
+	}
+	if err := checkGeneration(*sb, req.LeaseID, req.Generation); err != nil {
 		respondErr(c, err)
 		return
 	}
@@ -614,15 +731,41 @@ func (h *storeController) getOperation(c *core.Context) {
 		respondErr(c, err)
 		return
 	}
+	if op.SandboxID != req.ID {
+		respondErr(c, ErrNotFound)
+		return
+	}
 	c.JSON(http.StatusOK, op)
 }
 
 // Without a runtime provider the durable metadata remains queryable, but no
 // execution or destruction can be performed or confirmed.
 func (h *storeController) exec(c *core.Context) {
-	respondErr(c, ErrNotReady)
+	var req execRequest
+	if err := binder.Bind(c, &req).All().Error(); err != nil {
+		serrors.AbortWithError(c, err)
+		return
+	}
+	h.checkUnavailable(c, req.ID, req.LeaseID, req.Generation)
 }
 
 func (h *storeController) release(c *core.Context) {
+	var req ReleaseSandboxRequest
+	if err := bindRelease(c, &req); err != nil {
+		serrors.AbortWithError(c, err)
+		return
+	}
+	h.checkUnavailable(c, req.ID, req.LeaseID, req.Generation)
+}
+
+func (h *storeController) checkUnavailable(c *core.Context, id, leaseID string, generation int64) {
+	sb, err := h.store.GetSandbox(c.Request.Context(), id)
+	if err == nil {
+		err = checkGeneration(*sb, leaseID, generation)
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		respondErr(c, err)
+		return
+	}
 	respondErr(c, ErrNotReady)
 }

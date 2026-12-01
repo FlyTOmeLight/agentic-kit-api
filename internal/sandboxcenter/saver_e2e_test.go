@@ -74,7 +74,7 @@ func TestRequiredSaveLayerfsE2E(t *testing.T) {
 				t.Error(err)
 			}
 		})
-		if err := service.provision(ctx, sandbox, acquireRequest{
+		if _, err := service.provision(ctx, sandbox, acquireRequest{
 			TTLSeconds: 600, WorkerID: input.WorkerID, RunID: input.RunID,
 			RunEpoch: input.RunEpoch, RequestKey: input.RequestKey,
 			RestoreFromSandboxID: input.RestoreFromSandboxID,

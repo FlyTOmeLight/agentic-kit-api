@@ -78,7 +78,7 @@ func TestReconcileFailurePathsE2E(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { cleanupSandbox(sandbox.ID) })
-		if err := service.provision(ctx, sandbox, acquireRequest{
+		if _, err := service.provision(ctx, sandbox, acquireRequest{
 			TTLSeconds: 600, WorkerID: input.WorkerID, RunID: input.RunID,
 			RunEpoch: input.RunEpoch, RequestKey: input.RequestKey,
 		}); err != nil {
@@ -204,7 +204,7 @@ sys.exit(42)
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { cleanupSandbox(source.ID) })
-		if err := service.provision(ctx, source, acquireRequest{
+		if _, err := service.provision(ctx, source, acquireRequest{
 			TTLSeconds: 600, WorkerID: sourceInput.WorkerID, RunID: sourceInput.RunID,
 			RunEpoch: sourceInput.RunEpoch, RequestKey: sourceInput.RequestKey,
 		}); err != nil {

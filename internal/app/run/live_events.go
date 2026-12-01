@@ -67,7 +67,7 @@ func (f *liveDeltaFilter) observe(event durable.Event) {
 		if json.Unmarshal(event.Payload, &payload) == nil && payload.Call == "model" && payload.Turn != nil {
 			f.advance(f.minEpoch, *payload.Turn)
 		}
-	case "RunRetry":
+	case "RunRetry", "RunDeferred":
 		var payload struct {
 			Status durable.Status `json:"status"`
 		}

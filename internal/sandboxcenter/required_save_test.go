@@ -39,9 +39,9 @@ func TestRequiredSaveBlocksReleaseAndExpiry(t *testing.T) {
 			); err != nil {
 				t.Fatal(err)
 			}
-			lease, err := store.ActivateForRun(
+			lease, _, err := store.ActivateForRun(
 				ctx,
-				sandbox.ID,
+				*sandbox,
 				"pod-original",
 				in.RunID,
 				in.WorkerID,
@@ -59,11 +59,19 @@ func TestRequiredSaveBlocksReleaseAndExpiry(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			expectedStatus := ""
+			var blocked *Sandbox
 			if expired {
-				expectedStatus = SandboxStatusActive
+				active, err := store.GetSandbox(ctx, sandbox.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				blocked, err = store.release(ctx, *active)
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				blocked, err = store.Release(ctx, sandbox.ID)
 			}
-			blocked, err := store.release(ctx, sandbox.ID, expectedStatus)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,9 +204,9 @@ func TestExpiryRechecksRenewedLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ActivateForRun(
+	if _, _, err := store.ActivateForRun(
 		ctx,
-		sandbox.ID,
+		*sandbox,
 		"pod",
 		in.RunID,
 		in.WorkerID,
@@ -207,10 +215,14 @@ func TestExpiryRechecksRenewedLease(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.release(ctx, sandbox.ID, SandboxStatusActive); !errors.Is(err, ErrConflict) {
+	active, err := store.GetSandbox(ctx, sandbox.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.release(ctx, *active); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale expiry snapshot closed renewed lease: %v", err)
 	}
-	if _, err := store.release(ctx, sandbox.ID, SandboxStatusProvisioning); !errors.Is(err, ErrConflict) {
+	if _, err := store.release(ctx, *sandbox); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale provisioning snapshot closed activated sandbox: %v", err)
 	}
 	fresh, err := store.GetSandbox(ctx, sandbox.ID)

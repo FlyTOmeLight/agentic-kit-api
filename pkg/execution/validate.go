@@ -2,6 +2,7 @@ package execution
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/url"
@@ -192,6 +193,17 @@ func ValidateFileArtifacts(artifacts []FileArtifact) error {
 			(a.Provider != "" && a.Provider != "AIO" && a.Provider != "Sandbox") {
 			return fmt.Errorf("%w: file artifact %d", ErrInvalid, i+1)
 		}
+	}
+	return nil
+}
+
+// Validate checks the opt-in workspace lifecycle fields of a frozen binding.
+func (f FilesystemBinding) Validate() error {
+	if f.IdleTTLSeconds < 0 || f.IdleTTLSeconds > 3600 {
+		return errors.New("idleTTLSeconds must be between 0 and 3600")
+	}
+	if f.Provider != "Sandbox" && (f.IdleTTLSeconds > 0 || f.PersistWorkspace) {
+		return errors.New("idleTTLSeconds and persistWorkspace require the Sandbox provider")
 	}
 	return nil
 }

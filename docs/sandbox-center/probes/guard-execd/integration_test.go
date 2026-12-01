@@ -638,6 +638,63 @@ PY`, "FILE_IDENTITY_AND_SYMLINK_READY")
 		}
 	})
 
+	t.Run("idle_and_rebind_fence_previous_generation", func(t *testing.T) {
+		f := newFixtureRaw(t, image, 40, "SANDBOX_REUSABLE=true", "SANDBOX_POD_UID=pod-1")
+		oldDeadline := time.Now().Add(5 * time.Second).UTC()
+		f.admit(t, 1, oldDeadline, "first", 200)
+		next := testBinding()
+		next["runId"], next["leaseId"], next["generation"] = "run-2", "lease-2", 2
+		next["revision"], next["requestKey"], next["deadline"] = 1, "next", time.Now().Add(24*time.Second)
+		f.call(t, "/admission", next, 409)
+		run := func(lease string, generation int, id, script string, want int) string {
+			return f.call(t, "/command", map[string]any{
+				"leaseId": lease, "generation": generation, "operationId": id, "script": script,
+			}, want)
+		}
+		run("lease-1", 1, "write", "printf retained >/workspace/retained", 200)
+		idle := map[string]any{"podUid": "pod-1", "leaseId": "lease-1", "generation": 1}
+		for range 2 {
+			if body := f.call(t, "/idle", idle, 200); !strings.Contains(body, `"idle":true`) {
+				t.Fatalf("unexpected idle receipt: %s", body)
+			}
+		}
+		run("lease-1", 1, "while-idle", "true", 409)
+		f.admit(t, 1, time.Now().Add(10*time.Second), "first", 409)
+		next["generation"] = 3
+		f.call(t, "/admission", next, 409)
+		next["generation"] = 2
+		// An idle instance remains alive after the closed lease's deadline.
+		await(t, "former lease expiry", 7*time.Second, func() bool { return time.Now().After(oldDeadline) })
+		var health struct {
+			Idle         bool      `json:"idle"`
+			Closed       bool      `json:"closed"`
+			ObservedAt   time.Time `json:"observedAt"`
+			HardDeadline time.Time `json:"hardDeadline"`
+		}
+		body := f.call(t, "/health", map[string]any{}, 200)
+		if err := json.Unmarshal([]byte(body), &health); err != nil || !health.Idle || health.Closed ||
+			health.ObservedAt.Before(oldDeadline) || !health.ObservedAt.Before(health.HardDeadline) {
+			t.Fatalf("expected an open idle window after lease expiry: %s (%v)", body, err)
+		}
+		f.call(t, "/admission", next, 200)
+		f.call(t, "/admission", next, 200)
+		f.admit(t, 2, time.Now().Add(10*time.Second), "late-renew", 409)
+		f.call(t, "/idle", idle, 409)
+		run("lease-1", 1, "write", "printf retained >/workspace/retained", 409)
+		if body := run(
+			"lease-2",
+			2,
+			"read",
+			"cat /workspace/retained",
+			200,
+		); !strings.Contains(
+			body,
+			"retained",
+		) {
+			t.Fatalf("rebound workspace lost its file: %s", body)
+		}
+	})
+
 	t.Run("operation_receipts_are_idempotent", func(t *testing.T) {
 		f := newFixture(t, image, 30)
 		const operationID = "run:call-1"

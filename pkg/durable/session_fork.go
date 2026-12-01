@@ -294,20 +294,23 @@ func deriveForkCompaction(tx *gorm.DB, sessionID string, cutoff int64) (string, 
 }
 
 // resolveForkCheckpoint inspects the latest sandbox-backed Completed run up to
-// cutoff. If its sandbox save is still in flight (Preparing/Active), forking is
-// rejected with ErrConflict so workspace edits are not silently lost or rolled
-// back to a stale turn.
+// cutoff. A live workspace or a generation overwritten by reuse cannot serve
+// as a historical checkpoint.
 func resolveForkCheckpoint(tx *gorm.DB, sessionID string, cutoff int64) (string, string, error) {
 	var candidate struct {
-		ID         string
-		Epoch      int64
-		FSProvider string
-		FSProfile  string
+		ID               string
+		Epoch            int64
+		FSProvider       string
+		FSProfile        string
+		PersistWorkspace bool
 	}
 	err := tx.Raw(
 		`SELECT r.id, r.epoch,
 			COALESCE(r.spec->'filesystem'->>'provider', '') AS fs_provider,
-			COALESCE(r.spec->'filesystem'->>'profileId', '') AS fs_profile
+			COALESCE(r.spec->'filesystem'->>'profileId', '') AS fs_profile,
+			(COALESCE(r.spec->'filesystem'->'persistWorkspace' = 'true'::jsonb, false)
+			 OR COALESCE(r.spec->'filesystem'->>'restoreFromSandboxId', '') <> ''
+			 OR r.goal_id <> '') AS persist_workspace
 		 FROM durable_run AS r
 		 JOIN (
 			SELECT run_id, MAX(seq) AS max_seq
@@ -345,8 +348,34 @@ func resolveForkCheckpoint(tx *gorm.DB, sessionID string, cutoff int64) (string,
 	}
 	var saved []table.RunEnvironment
 	for _, env := range envs {
-		if env.Status == EnvironmentPreparing || env.Status == EnvironmentActive {
+		if env.Status == EnvironmentPreparing || env.Status == EnvironmentActive ||
+			env.Status == EnvironmentIdle {
 			return "", "", ErrConflict
+		}
+		if env.Status == EnvironmentReleased && env.SavedCheckpoint == "" {
+			if candidate.PersistWorkspace {
+				return "", "", ErrConflict
+			}
+			if env.SandboxID != "" {
+				var reused bool
+				if err := tx.Raw(
+					`SELECT EXISTS (
+						SELECT 1 FROM durable_run_environment WHERE sandbox_id = ? AND generation > ?
+					) OR EXISTS (
+						SELECT 1 FROM sandbox WHERE id = ? AND generation > ?
+					) OR EXISTS (
+						SELECT 1 FROM sandbox_lease WHERE sandbox_id = ? AND sandbox_generation > ?
+					)`,
+					env.SandboxID, env.Generation,
+					env.SandboxID, env.Generation,
+					env.SandboxID, env.Generation,
+				).Scan(&reused).Error; err != nil {
+					return "", "", err
+				}
+				if reused {
+					return "", "", ErrConflict
+				}
+			}
 		}
 		if env.Status == EnvironmentReleased && env.SavedCheckpoint != "" && env.SandboxID != "" {
 			if expectedProfile == "" || env.ProfileID == expectedProfile {

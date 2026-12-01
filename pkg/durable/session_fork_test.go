@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/sandboxcenter"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
@@ -448,12 +449,14 @@ func TestForkSessionWorkspaceCheckpointAndAutoBind(t *testing.T) {
 	}
 
 	// Turn 1: writes /workspace/repo/a.txt and confirms checkpoint sbx-1.
+	sourceFS := sandboxFS("coding", "/workspace/repo", "")
+	sourceFS.PersistWorkspace = true
 	r1, _, err := s.Accept(ctx, execution.SubmitCommand{
 		Owner: "owner", RequestKey: "ws-1", RequestHash: "ws-1", TTL: time.Hour, MaxAttempts: 3,
 		Kind: execution.SubmitApplication,
 		ExecutionSpec: execution.ExecutionSpec{
 			Scope: baseScope, AgentID: agentID, AgentVersion: 1, Query: "write a.txt",
-			Filesystem: sandboxFS("coding", "/workspace/repo", ""),
+			Filesystem: sourceFS,
 		},
 	}, prepareApp)
 	if err != nil {
@@ -492,6 +495,26 @@ func TestForkSessionWorkspaceCheckpointAndAutoBind(t *testing.T) {
 	// While sbx-1 is still Active (save in flight), ForkSession must fail with ErrConflict.
 	if _, err := s.ForkSession(ctx, "owner", r1.SessionID, ForkSessionOptions{}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("fork while sandbox Active err=%v, want ErrConflict", err)
+	}
+	for _, status := range []string{EnvironmentIdle, EnvironmentReleased} {
+		if err := s.DB().
+			Model(&table.RunEnvironment{}).
+			Where("id = ?", env1.ID).
+			Update("status", status).
+			Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ForkSession(
+			ctx,
+			"owner",
+			r1.SessionID,
+			ForkSessionOptions{},
+		); !errors.Is(
+			err,
+			ErrConflict,
+		) {
+			t.Fatalf("fork with %s persisting environment without checkpoint: %v", status, err)
+		}
 	}
 	// Confirm sbx-1 Released with SavedCheckpoint.
 	if err := s.DB().Model(&table.RunEnvironment{}).Where("id = ?", env1.ID).Updates(map[string]any{
@@ -637,8 +660,9 @@ func TestForkSessionWorkspaceCheckpointAndAutoBind(t *testing.T) {
 	if callerFS.RestoreFromSandboxID != "" {
 		t.Fatalf("caller FilesystemBinding was mutated in place: %q", callerFS.RestoreFromSandboxID)
 	}
-	if forkRun1.Spec.Filesystem == nil || forkRun1.Spec.Filesystem.RestoreFromSandboxID != "sbx-1" {
-		t.Fatalf("frozen filesystem = %+v, want RestoreFromSandboxID=sbx-1", forkRun1.Spec.Filesystem)
+	if forkRun1.Spec.Filesystem == nil || forkRun1.Spec.Filesystem.RestoreFromSandboxID != "sbx-1" ||
+		!forkRun1.Spec.Filesystem.PersistWorkspace {
+		t.Fatalf("frozen filesystem = %+v, want persisting restore from sbx-1", forkRun1.Spec.Filesystem)
 	}
 	decoded, err := contextbuilder.DecodeSnapshot(contextbuilder.Envelope{
 		Format: forkRun1.ContextSnapshot.Format, PolicyVersion: forkRun1.ContextSnapshot.PolicyVersion,
@@ -697,29 +721,59 @@ func TestForkSessionWorkspaceCheckpointAndAutoBind(t *testing.T) {
 		t.Fatalf("submit while fork's own sandbox is Active err=%v, want ErrConflict", err)
 	}
 
-	// Once sbx-fork-1 is Released with confirmed SavedCheckpoint, a subsequent run omitting
-	// RestoreFromSandboxID does NOT re-bind the stale fork checkpoint sbx-1.
-	if err := s.DB().Model(&table.RunEnvironment{}).Where("id = ?", envF1.ID).Updates(map[string]any{
-		"status": EnvironmentReleased, "saved_checkpoint": "sha256:ccc:ddd",
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	forkRun2, _, err := s.Accept(ctx, execution.SubmitCommand{
-		Owner: "owner", RequestKey: "fork2-r2", RequestHash: "fork2-r2", TTL: time.Hour, MaxAttempts: 3,
-		Kind: execution.SubmitApplication,
-		ExecutionSpec: execution.ExecutionSpec{
-			Scope: baseScope, SessionID: fork2.ID, AgentID: agentID, AgentVersion: 1, Query: "next turn",
-			Filesystem: sandboxFS("coding", "/workspace/repo", ""),
-		},
-	}, prepareApp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if forkRun2.Spec.Filesystem.RestoreFromSandboxID != "" {
-		t.Fatalf(
-			"forkRun2 should not re-bind stale sbx-1 after own checkpoint, got %q",
-			forkRun2.Spec.Filesystem.RestoreFromSandboxID,
-		)
+	for _, scenario := range []struct {
+		name, status  string
+		hasParentSave bool
+	}{
+		{name: "idle", status: EnvironmentIdle, hasParentSave: true},
+		{name: "released", status: EnvironmentReleased, hasParentSave: true},
+		{name: "idle-without-parent-checkpoint", status: EnvironmentIdle, hasParentSave: false},
+	} {
+		status := scenario.status
+		if !scenario.hasParentSave {
+			if err := s.DB().Model(&table.Session{}).Where("id = ?", fork2.ID).
+				Update("restore_from_sandbox_id", "").Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		checkpoint := ""
+		if status == EnvironmentReleased {
+			checkpoint = "sha256:ccc:ddd"
+		}
+		if err := s.DB().Model(&table.RunEnvironment{}).Where("id = ?", envF1.ID).Updates(map[string]any{
+			"status": status, "saved_checkpoint": checkpoint,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		key := "fork2-next-" + scenario.name
+		next, _, err := s.Accept(ctx, execution.SubmitCommand{
+			Owner: "owner", RequestKey: key, RequestHash: key, TTL: time.Hour, MaxAttempts: 3,
+			Kind: execution.SubmitApplication,
+			ExecutionSpec: execution.ExecutionSpec{
+				Scope:        baseScope,
+				SessionID:    fork2.ID,
+				AgentID:      agentID,
+				AgentVersion: 1,
+				Query:        "next turn",
+				Filesystem:   sandboxFS("coding", "/workspace/repo", ""),
+			},
+		}, prepareApp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next.Spec.Filesystem.RestoreFromSandboxID != "" || !next.Spec.Filesystem.PersistWorkspace {
+			t.Fatalf(
+				"own %s workspace did not replace the parent binding: %+v",
+				status,
+				next.Spec.Filesystem,
+			)
+		}
+		claimed := claim(t, s, "wf-next")
+		if err := s.CommitBoundary(t.Context(), claimed.Lease(), Boundary{
+			Kind: BoundaryComplete, State: json.RawMessage(`{}`), Output: "done",
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -925,5 +979,226 @@ func TestForkSessionInterleavedCompactedByLaterRunAndDefaultCutoff(t *testing.T)
 			"unexpected history: summary=%q sawA1=%t sawA2=%t sawOrphan=%t sawBadTool=%t history=%+v",
 			dec.Materials.BaseSummary, sawA1, sawA2, sawOrphan, sawBadTool, dec.Materials.History,
 		)
+	}
+}
+
+func temporarySandboxSubmission(t *testing.T, s *Store) func(string, int64) *Run {
+	t.Helper()
+	ctx := t.Context()
+	config := agent.AgentConfig{
+		SystemPrompt: "coder", Model: agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 5, Toolsets: []string{"filesystem"},
+	}
+	agentID := NewID()
+	if err := s.DB().Create(&table.Agent{
+		ID: agentID, TenantID: "tenant", ProjectID: "project", OwnerID: "owner", Name: "coder",
+		Draft: config, Revision: 1, PublishedRevision: 1, PublishedVersion: 1,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	prepare := PrepareApplicationSubmission(config, agentID, 1, nil)
+	return func(sessionID string, idleTTL int64) *Run {
+		t.Helper()
+		key := NewID()
+		r, _, err := s.Accept(ctx, execution.SubmitCommand{
+			Owner: "owner", RequestKey: key, RequestHash: key, TTL: time.Hour, MaxAttempts: 3,
+			Kind: execution.SubmitApplication,
+			ExecutionSpec: execution.ExecutionSpec{
+				Scope: &workspace.Scope{
+					TenantID:  "tenant",
+					ProjectID: "project",
+					ActorID:   "owner",
+					TaskID:    "task",
+					RoundID:   key,
+				},
+				SessionID:    sessionID,
+				AgentID:      agentID,
+				AgentVersion: 1,
+				Query:        "change workspace",
+				Filesystem: &FilesystemBinding{
+					Provider:       "Sandbox",
+					URL:            "https://sandbox.test",
+					TokenEnv:       "SANDBOX_TOKEN",
+					Workspace:      "/workspace",
+					IdleTTLSeconds: idleTTL,
+				},
+			},
+		}, prepare)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+}
+
+func completeTemporarySandboxRun(
+	t *testing.T,
+	s *Store,
+	runID, sandboxID string,
+	generation int64,
+	writeArtifact bool,
+) *RunEnvironment {
+	t.Helper()
+	ctx := t.Context()
+	run := claim(t, s, "worker")
+	if run.ID != runID {
+		t.Fatalf("claimed %s, want %s", run.ID, runID)
+	}
+	lease := run.Lease()
+	if _, err := s.PrepareEnvironment(ctx, lease, "environment", "coding", 0); err != nil {
+		t.Fatal(err)
+	}
+	env, err := s.ActivateEnvironment(ctx, lease, "environment", sandboxID, NewID(), generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := json.RawMessage(`{}`)
+	if writeArtifact {
+		if err := s.RecordDecision(ctx, lease, state, Message{
+			Role: "assistant", ToolCalls: []ToolCall{{ID: "write", Name: "write_file"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.BeginStep(ctx, lease, StepIntent{ID: "write", Input: "{}", Policy: Unsafe}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishStepWithArtifacts(ctx, lease, "write", "ok", []FileArtifact{
+			{Path: "/workspace/temporary.txt", Action: "written", Provider: "Sandbox"},
+		}, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CommitBoundary(
+		ctx,
+		lease,
+		Boundary{Kind: BoundaryComplete, State: state, Output: "workspace changed"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().
+		Model(&table.RunEnvironment{}).
+		Where("id = ?", env.ID).
+		Update("status", EnvironmentIdle).
+		Error; err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+func TestEmptyForkKeepsTemporaryIdleWorkspace(t *testing.T) {
+	s := testStore(t)
+	submit := temporarySandboxSubmission(t, s)
+	source := submit("", 300)
+	completeTemporarySandboxRun(t, s, source.ID, "source", 1, false)
+	zero := int64(0)
+	fork, err := s.ForkSession(t.Context(), "owner", source.SessionID, ForkSessionOptions{ThroughSeq: &zero})
+	if err != nil || fork.RestoreFromSandboxID != "" {
+		t.Fatalf("empty fork = %+v, err = %v", fork, err)
+	}
+	first := submit(fork.ID, 300)
+	completeTemporarySandboxRun(t, s, first.ID, "branch", 1, false)
+	second := submit(fork.ID, 300)
+	fs := second.Spec.Filesystem
+	if fs == nil || fs.IdleTTLSeconds != 300 || fs.PersistWorkspace || fs.RestoreFromSandboxID != "" {
+		t.Fatalf("continuation changed its temporary workspace options: %+v", fs)
+	}
+}
+
+func TestForkRejectsOverwrittenTemporaryWorkspaceAfterDestruction(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		reused            bool
+		centerOnlyRebound bool
+	}{
+		{name: "single-generation", reused: false},
+		{name: "overwritten", reused: true},
+		{name: "center-generation-without-env-row", reused: true, centerOnlyRebound: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reused := tc.reused
+			s := testStore(t)
+			ctx := t.Context()
+			submit := temporarySandboxSubmission(t, s)
+			initial := submit("", 300)
+			zero := int64(0)
+			completeTemporarySandboxRun(t, s, initial.ID, "initial", 1, false)
+			source, err := s.ForkSession(
+				ctx,
+				"owner",
+				initial.SessionID,
+				ForkSessionOptions{ThroughSeq: &zero},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := submit(source.ID, 300)
+			firstEnv := completeTemporarySandboxRun(t, s, first.ID, "temporary", 1, false)
+			var cutoff int64
+			if err := s.DB().
+				Model(&table.Message{}).
+				Select("seq").
+				Where("run_id = ? AND kind = 'Final'", first.ID).
+				Scan(&cutoff).
+				Error; err != nil ||
+				cutoff <= 0 {
+				t.Fatalf("first cutoff = %d, err = %v", cutoff, err)
+			}
+			options := ForkSessionOptions{ThroughSeq: &cutoff}
+			if _, err := s.ForkSession(ctx, "owner", source.ID, options); !errors.Is(err, ErrConflict) {
+				t.Fatalf("fork from an idle generation = %v, want ErrConflict", err)
+			}
+			generation := int64(1)
+			envs := []*RunEnvironment{firstEnv}
+			if reused {
+				generation++
+				if !tc.centerOnlyRebound {
+					second := submit(source.ID, 300)
+					envs = append(
+						envs,
+						completeTemporarySandboxRun(
+							t,
+							s,
+							second.ID,
+							"temporary",
+							generation,
+							false,
+						),
+					)
+				}
+			}
+			if err := s.DB().Create(&sandboxcenter.Sandbox{
+				ID:          "temporary",
+				TenantID:    "tenant",
+				ProjectID:   "project",
+				OwnerID:     "owner",
+				SessionID:   source.ID,
+				RequestKey:  "sandbox",
+				RequestHash: "sandbox",
+				ProfileID:   "coding",
+				Generation:  generation,
+				Status:      sandboxcenter.SandboxStatusDestroyed,
+				Reusable:    reused,
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := sandboxcenter.NewStore(s.DB()).
+				CloseEnvironmentsForSandbox(ctx, "temporary", true); err != nil {
+				t.Fatal(err)
+			}
+			for _, env := range envs {
+				closed, err := s.GetEnvironment(ctx, env.RunID, env.RequestKey)
+				if err != nil || closed.Status != EnvironmentReleased || closed.SavedCheckpoint != "" {
+					t.Fatalf("released environment = %+v, err = %v", closed, err)
+				}
+			}
+			fork, err := s.ForkSession(ctx, "owner", source.ID, options)
+			if reused {
+				if !errors.Is(err, ErrConflict) {
+					t.Fatalf("fork from overwritten temporary workspace = %+v, err = %v", fork, err)
+				}
+			} else if err != nil || fork.RestoreFromSandboxID != "" {
+				t.Fatalf("fork from single-generation temporary workspace = %+v, err = %v", fork, err)
+			}
+		})
 	}
 }

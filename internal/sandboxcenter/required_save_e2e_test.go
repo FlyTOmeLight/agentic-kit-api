@@ -68,7 +68,7 @@ func TestRequiredSaveRetentionE2E(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			if err := service.provision(ctx, sandbox, acquireRequest{
+			if _, err := service.provision(ctx, sandbox, acquireRequest{
 				TTLSeconds: 120,
 				WorkerID:   in.WorkerID,
 				RunID:      in.RunID,

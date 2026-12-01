@@ -34,7 +34,8 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 			  AND previous.stall_mark <> '' AND receipt.status = 'Failed'
 			  AND NOT EXISTS (
 				SELECT 1 FROM durable_run_environment AS env
-				WHERE env.run_id = previous.id AND env.status IN ('Preparing', 'Active'))
+				WHERE env.run_id = previous.id AND env.status IN ('Preparing', 'Active')
+				  AND (env.run_epoch = previous.epoch OR env.sandbox_id <> ''))
 		)`).
 		Where(`NOT EXISTS (
 			SELECT 1 FROM durable_run AS busy
@@ -110,8 +111,9 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 				profileID = "coding"
 			}
 			var environments []table.RunEnvironment
-			if err = tx.Where("run_id = ? AND run_epoch = ? AND profile_id = ? AND status = ? AND saved_checkpoint <> ''",
-				previous.ID, previous.Epoch, profileID, EnvironmentReleased).
+			if err = tx.Where(`run_id = ? AND run_epoch = ? AND profile_id = ?
+				AND (status = ? OR (status = ? AND saved_checkpoint <> ''))`,
+				previous.ID, previous.Epoch, profileID, EnvironmentIdle, EnvironmentReleased).
 				Limit(2).
 				Find(&environments).
 				Error; err != nil {
@@ -120,7 +122,11 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 			if len(environments) != 1 || environments[0].SandboxID == "" {
 				reason = "workspace has no confirmed checkpoint for the completed run"
 			} else {
-				filesystem.RestoreFromSandboxID = environments[0].SandboxID
+				filesystem.PersistWorkspace = true
+				filesystem.RestoreFromSandboxID = ""
+				if environments[0].Status == EnvironmentReleased {
+					filesystem.RestoreFromSandboxID = environments[0].SandboxID
+				}
 				spec.Filesystem = &filesystem
 			}
 		}
@@ -157,7 +163,7 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 	)
 	spec.History = nil
 	spec.Attachments = nil
-	files, err := loadSessionFileIndex(tx, goal.OwnerID, goal.SessionID, spec.Filesystem)
+	files, err := loadSessionFileIndex(tx, goal.OwnerID, goal.SessionID, spec.Filesystem, true)
 	if err != nil {
 		return nil, err
 	}

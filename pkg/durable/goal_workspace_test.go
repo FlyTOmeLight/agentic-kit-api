@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 )
 
 func TestGoalIterationRequiresSavedWorkspace(t *testing.T) {
 	for _, scenario := range []string{
-		"saved", "saving", "released without checkpoint", "old epoch", "wrong profile", "lost", "ambiguous", "outside workspace",
+		"saved", "idle", "saving", "released without checkpoint", "old epoch", "wrong profile", "lost", "ambiguous", "outside workspace",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			store := testStore(t)
@@ -55,6 +56,9 @@ func TestGoalIterationRequiresSavedWorkspace(t *testing.T) {
 				SavedCheckpoint: fmt.Sprintf("sha256:%064x:%064x", 1, 2),
 			}
 			switch scenario {
+			case "idle":
+				env.Status = EnvironmentIdle
+				env.SavedCheckpoint = ""
 			case "saving":
 				env.Status = EnvironmentActive
 				env.SavedCheckpoint = ""
@@ -96,9 +100,13 @@ func TestGoalIterationRequiresSavedWorkspace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if scenario == "saved" || scenario == "saving" {
+			if scenario == "saved" || scenario == "saving" || scenario == "idle" {
+				source := env.SandboxID
+				if scenario == "idle" {
+					source = ""
+				}
 				if next == nil || next.Spec.Filesystem == nil ||
-					next.Spec.Filesystem.RestoreFromSandboxID != env.SandboxID ||
+					next.Spec.Filesystem.RestoreFromSandboxID != source || !next.Spec.Filesystem.PersistWorkspace ||
 					next.Spec.Filesystem.Workspace != spec.Filesystem.Workspace ||
 					next.GoalID != goal.ID {
 					t.Fatalf("continuation lost workspace identity: %+v", next)
@@ -123,5 +131,120 @@ func TestGoalIterationRequiresSavedWorkspace(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestGoalIterationIgnoresUnboundPreparingFromPriorEpoch(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	session, cfg := testConversation(t, s, Spec{MaxTurns: 5})
+	input := newTestGoal(session.ID, NewID(), "finish workspace changes")
+	input.Evaluator = EvaluatorSpec{Kind: EvaluatorCommand, Config: "check"}
+	goal, _, err := s.CreateGoal(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := submitFixture(t, s, "owner", session.ID, NewID(), "change workspace", time.Hour, 3, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindGoalToRun(ctx, "owner", goal.ID, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	spec := run.Spec
+	spec.Toolsets = []string{"filesystem"}
+	spec.Filesystem = &FilesystemBinding{
+		Provider:         "Sandbox",
+		URL:              "http://sandbox-center",
+		TokenEnv:         "SANDBOX_TOKEN",
+		Workspace:        "/workspace",
+		PersistWorkspace: true,
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Model(&table.Run{}).Where("id = ?", run.ID).Update("spec", string(data)).Error; err != nil {
+		t.Fatal(err)
+	}
+	first := claim(t, s, "first-worker")
+	for _, key := range []string{"abandon", "left-behind"} {
+		if _, err := s.PrepareEnvironment(ctx, first.Lease(), key, "coding", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := json.RawMessage(`{}`)
+	if err := s.Retry(ctx, first.Lease(), state, "worker interrupted", 0); err != nil {
+		t.Fatal(err)
+	}
+	second := claim(t, s, "second-worker")
+	if second.Epoch != first.Epoch+1 {
+		t.Fatalf("expected next epoch, got %d after %d", second.Epoch, first.Epoch)
+	}
+	if err := s.AbandonPreparingEnvironment(ctx, first.Lease(), "abandon"); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("stale abandon = %v, want ErrLeaseLost", err)
+	}
+	for _, key := range []string{"abandon", "abandon", "missing"} {
+		if err := s.AbandonPreparingEnvironment(ctx, second.Lease(), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	abandoned, err := s.GetEnvironment(ctx, run.ID, "abandon")
+	if err != nil || abandoned.Status != EnvironmentLost || abandoned.ReleasedAt == nil ||
+		abandoned.SandboxID != "" {
+		t.Fatalf("abandoned environment = %+v, err = %v", abandoned, err)
+	}
+	if _, err := s.PrepareEnvironment(ctx, second.Lease(), "saved", "coding", 1); err != nil {
+		t.Fatal(err)
+	}
+	env, err := s.ActivateEnvironment(ctx, second.Lease(), "saved", "saved-sandbox", "saved-lease", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AbandonPreparingEnvironment(ctx, second.Lease(), "saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CommitBoundary(
+		ctx,
+		second.Lease(),
+		Boundary{Kind: BoundaryComplete, State: state, Output: "workspace changed"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordEvaluation(ctx, "owner", goal.ID, run.ID, EvaluationFailed, "try again"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CheckGoalProgress(ctx, "owner", goal.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.QueueGoalIteration(ctx); !errors.Is(err, ErrNoWork) {
+		t.Fatalf("active workspace should block continuation, got %v", err)
+	}
+	if err := s.DB().Model(&table.RunEnvironment{}).Where("id = ?", env.ID).
+		Updates(map[string]any{"status": EnvironmentReleased, "saved_checkpoint": fmt.Sprintf("sha256:%064x:%064x", 1, 2)}).
+		Error; err != nil {
+		t.Fatal(err)
+	}
+	bound := table.RunEnvironment{
+		ID: NewID(), RunID: run.ID, RunEpoch: first.Epoch, RequestKey: "old-bound", ProfileID: "coding",
+		SandboxID: "old-sandbox", LeaseID: "old-lease", Generation: 1, Status: EnvironmentActive,
+	}
+	if err := s.DB().Create(&bound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.QueueGoalIteration(ctx); !errors.Is(err, ErrNoWork) {
+		t.Fatalf("old epoch still has a bound workspace, got %v", err)
+	}
+	if err := s.MarkEnvironmentReleased(ctx, bound.ID); err != nil {
+		t.Fatal(err)
+	}
+	left, err := s.GetEnvironment(ctx, run.ID, "left-behind")
+	if err != nil || left.Status != EnvironmentPreparing || left.SandboxID != "" || left.RunEpoch != first.Epoch {
+		t.Fatalf("old unbound environment = %+v, err = %v", left, err)
+	}
+	next, err := s.QueueGoalIteration(ctx)
+	if err != nil || next == nil || next.GoalID != goal.ID ||
+		next.Spec.Filesystem.RestoreFromSandboxID != "saved-sandbox" {
+		t.Fatalf("next iteration = %+v, err = %v", next, err)
 	}
 }

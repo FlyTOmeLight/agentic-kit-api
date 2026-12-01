@@ -107,7 +107,7 @@ artifact 出站请求统一使用 API 自身的 `Tenant.ServiceAPIKey` 作为 Be
 - PostgreSQL 权威事件带 `id: runID:seq`，`data` 为 `Event`，包括 `runID`、`seq`、`kind`、`payload` 和 `createdAt`。客户端按 `id` 去重和续订。`Last-Event-ID` 优先于 `after`，重新订阅不会启动新任务。Run 进入终态或 `Blocked` 后，API 发完权威事件就关闭连接。`Blocked` 恢复后可用原游标重新订阅。
 - `ModelReasoningDelta` 和 `ModelContentDelta` 分别是模型生成时的思考和正文增量。帧没有 `id:` 行，`data` 为 `StreamDelta`，包括 `runID`、`kind`、`epoch`、`turn`、`offset`、`delta` 和 `createdAt`。`offset` 为该 `(epoch, turn, kind)` 内的 UTF-8 字节偏移。连接先回放权威事件，再补发 Redis 中仍保留的、尚未记账轮次的增量。客户端可按 `(runID, epoch, turn, kind, offset)` 去重，并通过比较 `offset` 是否衔接上一条结束位置发现丢弃缺口。传 `?live=false` 可只订阅权威事件。
 
-权威事件包括 `RunQueued`、`RunStarted`、`ModelStarted`、`UsageRecorded`、`ModelCompleted`、`ModelOverflowRejected`、`RunCompacted`、`CompactionFailed`、`ToolStarted`、`ToolCompleted`、`ClarificationRequested`、`RunNeedsReview`、`ExternalWaitRequested`、`ChildRunSpawned`、`ChildRunCompleted`、`ChildOrphaned`、`RunResumed`、`RunRetry`、`RunBlocked`、`RunUnblocked`、`GoalBlocked`、`RunCompleted`、`RunFailed` 和 `RunCanceled`。`ModelStarted` 的 `payload.epoch` 由租约决定，调用方提供轮次时还有 `payload.turn`。`RunRetry` 的 `payload.status` 可能为 `Failed`。
+权威事件包括 `RunQueued`、`RunStarted`、`ModelStarted`、`UsageRecorded`、`ModelCompleted`、`ModelOverflowRejected`、`RunCompacted`、`CompactionFailed`、`ToolStarted`、`ToolCompleted`、`ClarificationRequested`、`RunNeedsReview`、`ExternalWaitRequested`、`ChildRunSpawned`、`ChildRunCompleted`、`ChildOrphaned`、`RunResumed`、`RunRetry`、`RunDeferred`、`RunBlocked`、`RunUnblocked`、`GoalBlocked`、`RunCompleted`、`RunFailed` 和 `RunCanceled`。`ModelStarted` 的 `payload.epoch` 由租约决定，调用方提供轮次时还有 `payload.turn`。`RunRetry` 的 `payload.status` 可能为 `Failed`。`RunDeferred` 的 `payload.status` 为 `Queued`，`payload.detail` 记录工作区等待原因。
 
 以 `ModelCompleted.payload.output` 校准该轮生成的正文，以 `RunCompleted.payload.output` 为最终答案。思考仅在瞬态流中传输；Worker 发布队列满时中间增量可能被丢弃，且轮次结束前的 Flush 有时间上限，尾部增量也可能截断。Redis 瞬态流在每次写入后续期一小时，按约 10,000 条裁剪。建连补发按批次逆向扫描（`XREVRANGE`），遇旧 epoch 或已记账轮次立即截断。Redis 单节点和哨兵使用一次阻塞读取监听两个流。Redis Cluster 返回 `CROSSSLOT` 时分别读取两条流。Redis 不可用时，客户端仍能通过 PostgreSQL 轮询收到权威事件。
 
@@ -148,26 +148,35 @@ server-go HTTPHost 提供无需鉴权的 `GET /ping`（200，正文 `pong`）、
 
 | 方法和路径 | 用途 | 请求 |
 | --- | --- | --- |
-| POST /v1/sandboxes | 申请沙箱，返回 sandbox 与首个 lease | tenantId、ownerId、requestKey、profileId、workerId、runId、runEpoch、可选 ttlSeconds、requiredSave、restoreFromSandboxId |
+| POST /v1/sandboxes | 申请沙箱，返回 sandbox 与本次申请的 lease | tenantId、ownerId、requestKey、profileId、workerId、runId、runEpoch。可选 projectId、sessionId、ttlSeconds、requiredSave、restoreFromSandboxId、reuseSession、idleTTLSeconds |
 | GET /v1/sandboxes/{id} | 查询沙箱与当前 lease | 无 |
-| POST /v1/sandboxes/{id}/renew | 续租 | revision、requestKey、可选 ttlSeconds |
-| POST /v1/sandboxes/{id}/operations | 执行命令并写回执 | requestKey、script；验收派发另需 evaluationWorkerId、evaluationEpoch |
-| GET /v1/sandboxes/{id}/operations/{opID} | 重查操作回执 | 无 |
-| DELETE /v1/sandboxes/{id} | 关闭准入；必要保存未完成时停止实例并保留工作区 | 无 |
+| POST /v1/sandboxes/{id}/renew | 续租 | revision、requestKey、可选 ttlSeconds。可复用沙箱须提交 leaseId、generation |
+| POST /v1/sandboxes/{id}/operations | 执行命令并写回执 | requestKey、script。可复用沙箱须提交 leaseId、generation。验收派发另需 evaluationWorkerId、evaluationEpoch |
+| GET /v1/sandboxes/{id}/operations/{opID} | 重查指定沙箱的操作回执 | 无。回执归属与路径不符时返回 404 |
+| POST /v1/sandboxes/{id}/release | 交还当前租约，按选项停放或走回收 | 可复用沙箱须提交 leaseId、generation。热交还额外提交 idleTTLSeconds、runId、runEpoch、workerId，验收窗口内按需提交 evaluationWorkerId、evaluationEpoch。forceDestroy 选择回收 |
+| DELETE /v1/sandboxes/{id} | 关闭准入并回收，必要保存完成后销毁 | 可复用沙箱须通过 query 提交 leaseId、generation。单次沙箱沿用无参请求 |
 
-申请按 `(ownerId, requestKey)` 幂等；相同请求返回原 sandbox。续租按 lease revision 单调递增，相同 revision 与 requestKey 重放返回原事实，旧 revision 返回 409。执行按 `(leaseId, requestKey)` 幂等：控制面先持久化 intent 和 dispatch 回执再派发，派发结果不可知时操作保留 `Unknown` 并返回 502 `OutcomeUnknown`，客户端应通过回执查询确认，不能直接重试为第二次执行。释放是幂等的；已销毁的 sandbox 直接返回。
+单次沙箱申请按 `(ownerId, requestKey)` 幂等。两种申请模式下，同键冷建请求并发到达时共用同一个 Pod 和原租约。`reuseSession=true` 时，`idleTTLSeconds` 必须在 1–3600 秒之间，并与 Run 冻结的 `filesystem.idleTTLSeconds` 一致。`projectId`、`sessionId` 和作用域必须匹配 Run，省略时从 Run 读取。会话复用适用于根 Run 的 `/workspace` 文件系统。启用 `filesystem.persistWorkspace` 或 Goal 热复用时须同时启用 `requiredSave`。
 
-`requiredSave` 默认 `false`，申请后不可变，属于幂等摘要。设为 `true` 时，Kubernetes Provider 为工作区申请独立的 1 GiB PVC，记录 `workspaceUid`。默认使用集群默认 StorageClass 和 `ReadWriteOnce`。部署方可通过 `[Sandbox].WorkspaceStorageClass` 指定存储类，通过 `WorkspaceAccessMode` 请求 `ReadWriteMany`。释放或到期先关闭租约并进入 `SaveBlocked`，再停止原 Pod UID 的 Guard。确认容器已终止后记录 `stoppedAt`，保留 Pod、PVC 与未关闭的环境记录。DELETE 成功可以返回 `SaveBlocked`。`Destroyed` 表示物理回收已完成。停止结果不明确时返回错误，阻塞状态仍保存在数据库，由对账继续处理。
+会话复用申请按 `(runId, runEpoch, requestKey)` 返回原 sandbox 和原租约，即使该租约已关闭。调用方以 `lease` 的 `id`、`sandboxGeneration` 为准。`sandbox` 反映当前资源状态。`reused=true` 表示本次请求绑定到已有 Pod。`resolvedRestoreSandboxId` 表示本次自动冷恢复选定的来源。
 
-配置 `[Sandbox].CheckpointImage` 并在 `CheckpointStorePVC` 与绝对路径 `CheckpointStoreHostPath` 中选择一项。PVC 模式下，中心先登记保存尝试。Saver 打包 `/workspace` 并写入提交标记。独立的只读 Verifier 按保存尝试读取存储，校验标记、沙箱身份与检查点内容。校验通过后，中心写入 `savedCheckpoint`，再回收 Pod/PVC 并将检查点回填到 Run 环境记录。保存或校验失败时继续保持 `SaveBlocked` 并保留工作区 PVC。期限与普通释放不能解除阻塞。保存确认由中心负责，支持范围及验证环境见[保存与恢复验证](sandbox-center/layerfs-save-verification.md)。
+可复用沙箱的写请求缺少租约、缺少代际或与当前代不符时返回 409。续租的 revision 单调递增。相同 revision 和 requestKey 重放返回已接受的续租事实，旧 revision 返回 409。执行按 `(leaseId, requestKey)` 幂等。控制面先持久化 intent 和 dispatch 回执再派发，结果不可知时保留 `Unknown` 并返回 502 `OutcomeUnknown`，客户端通过原操作回执查询。
+
+热交还要求当前租约的 Run 在数据库中为 `Completed`。其余 Run 状态尝试热交还时返回 409。中心先写入 `Idling`，Guard 关闭旧租约准入后，数据库在同一事务中确认 `Idle`、关闭租约并把该代 Run 环境标记为 `Idle`。下一轮在会话锁内选取工作区，分配新租约并递增 `generation`，写入 `Rebinding`。Guard 确认新代后才进入 `Active`。交还和换绑遇到失败由中心收敛到保存或回收流程。`idleExpiresAt` 受原 Pod 的 `maxExpiresAt` 限制，换绑沿用原 Pod 硬期限。
+
+`requiredSave` 默认 `false`，申请后不可变，属于幂等摘要。设为 `true` 时，Kubernetes Provider 为工作区申请独立的 1 GiB PVC，记录 `workspaceUid`。默认使用集群默认 StorageClass 和 `ReadWriteOnce`。部署方可通过 `[Sandbox].WorkspaceStorageClass` 指定存储类，通过 `WorkspaceAccessMode` 请求 `ReadWriteMany`。进入回收流程后，必要保存先关闭租约并进入 `SaveBlocked`，再停止原 Pod UID 的 Guard。确认容器终止后记录 `stoppedAt`，保留 Pod、PVC 与环境记录。释放可以返回 `SaveBlocked`。`Destroyed` 表示物理回收完成。停止结果不明确时返回错误，由对账继续处理。
+
+配置 `[Sandbox].CheckpointImage` 并在 `CheckpointStorePVC` 与绝对路径 `CheckpointStoreHostPath` 中选择一项。PVC 模式下，中心先登记保存尝试。Saver 打包 `/workspace` 并写入提交标记。独立的只读 Verifier 按保存尝试读取存储，校验标记、沙箱身份与检查点内容。校验通过后，中心写入 `savedCheckpoint`，再回收 Pod/PVC。只给最终保存代际的 Run 环境回填检查点。更早代际的环境关闭为 `Released`，检查点为空。保存或校验失败时继续保持 `SaveBlocked` 并保留工作区 PVC。保存确认由中心负责，支持范围及验证环境见[保存与恢复验证](sandbox-center/layerfs-save-verification.md)。
 
 `restoreFromSandboxId` 指定已保存的来源沙箱，并要求 `requiredSave=true`。中心验证来源已停止且为 `Destroyed`、`savedCheckpoint` 非空、tenant/owner/profile 及 profile revision 一致，并校验来源 ID 匹配当前 Run 冻结的 Filesystem 配置，不能省略或替换。客户端不能提供任意检查点路径；中心解析并冻结 `resumeCheckpoint`。恢复沿用保存的镜像和存储配置，成功后新沙箱才允许激活。响应同时返回 `restoreFromSandboxId` 和 `resumeCheckpoint`，Worker 验证绑定后才激活环境。单节点真实 Kubernetes 验证见[跨 Run 工作区恢复](lessons/long-task-boundaries.md#跨-run-续跑必须等待工作区保存确认)。
 
 恢复使用 Pod init container，工作区通过校验和原子目录发布后 Guard 才能启动。恢复失败不会发放 lease；未激活实例经释放或超时对账清理为 `Lost`，不保存半成品，来源检查点仍然保留。调用方重新申请使用新 requestKey。配置未启用检查点能力时，运行时恢复请求返回 409 `NotReady`。
 
+会话工作区申请会在同一会话锁内将过期 `Idle` 转入回收。前代仍在运行、换绑、交还或回收时返回 409 `NotReady`，等待必要保存时返回 409 `SaveBlocked`。前代完成回收后，开启必要保存且没有显式指定来源的续跑，自动从同作用域会话内同 profile 最近确认的检查点恢复。中心继续校验来源身份与 profile revision。自动来源单独登记，通过 `resolvedRestoreSandboxId` 返回。
+
 Completed Run 的原沙箱可为 command 验收继续续租。完成事务为满足条件的活跃 Goal 与环境保存 `evaluation_worker_id` 和 `evaluation_deadline`，窗口最长为数据库时间起算 10 分钟，且不超过 Run deadline。原沙箱租约继续匹配该 Worker；Goal 仍为 Active 且指向该 Run，环境、沙箱、租约的 epoch/generation/owner 绑定一致，尚无 Evaluation 回执，当前沙箱租约和验收窗口均未过期。续租期限取请求 TTL、验收窗口、Run deadline 与已配置 Goal 总时长预算的最早值，运行时还可进一步缩短期限。过期或已关闭租约不能复活。
 
-当前验收执行者由独立的 `evaluation_claim_worker_id`、`evaluation_epoch`、`evaluation_lease_until` 表示，可与原沙箱 Worker 不同。新派发只允许固定的 `eval-<sandboxID>` 请求键与 Goal 配置的验收命令，另须提交匹配有效 claim 的 `evaluationWorkerId`、`evaluationEpoch`，派发前再次检查。普通命令仍要求有效 Running claim。操作创建后，响应通过 `X-Sandbox-Operation-ID` 返回操作 ID，包含后续失败响应；SDK 保留该 ID 供查询。网络响应丢失且没有 ID 时可同参重放原请求以获取去重回执，不得换请求键重新执行。
+当前验收执行者由独立的 `evaluation_claim_worker_id`、`evaluation_epoch`、`evaluation_lease_until` 表示，可与原沙箱 Worker 不同。验收派发使用 `eval-<leaseID>` 请求键，兼容旧 `eval-<sandboxID>`。单次和可复用沙箱均在同一租约内将两种键映射到同一个操作回执。命令须匹配 Goal 配置，并提交匹配有效 claim 的 `evaluationWorkerId`、`evaluationEpoch`，派发前再次检查。普通命令仍要求有效 Running claim。操作创建后，响应通过 `X-Sandbox-Operation-ID` 返回操作 ID，包含后续失败响应。SDK 保留该 ID 供查询。网络响应丢失且没有 ID 时，同参重放原请求以获取去重回执。
 
 执行输出保存 guard/execd 的原始事件流，未解析为结构化结果。沙箱路由使用 Forge 服务认证和 `Sandbox.AllowedServices` 白名单；申请的 `tenantId`/`ownerId` 仍由可信调用方在请求体提供，不从 Forge 用户 scope 推导。
 
@@ -197,7 +206,9 @@ Agent 定义先通过 `/v1/agents` 创建、编辑与发布。应用执行必须
 
 同一 owner、tenant、project、task 复用同一个 Session；不同项目的同名 task 不共享历史。后续轮次允许选择同一 Agent 的其他已发布版本，但不能在同一任务中更换 Agent 身份。同一会话已有活动 Run 时返回 409。上下文策略与普通聊天一致。
 
-若应用希望在已分叉会话上续跑，可在 `ExecutionSpec` 中传入可选 `sessionID`（仅允许指向分叉会话 `parentSessionID != ""`，且必须严格匹配同一 tenant、project、owner 与 `agentID`，跨项目返回 404，非分叉会话或 Agent 不匹配返回 409）。当该分叉会话绑定了 `restoreFromSandboxID`、自身尚未产出新的已确认沙箱检查点且本次请求的 `filesystem.provider == "Sandbox"` 未显式指定 `restoreFromSandboxId` 时，提交事务会自动校验 `workspace` 位于 `/workspace` 下且 `profileId`（省略默认 `coding`）与来源检查点一致（不兼容返回 409），并将 `restoreFromSandboxId` 写入本次 Run 冻结的 `spec.filesystem` 与上下文文件索引；沙箱销毁确认与 profile revision 一致性仍由 sandbox-center 在申请环境时以 409 兜底校验。
+若应用希望在已分叉会话上续跑，可在 `ExecutionSpec` 中传入可选 `sessionID`。该会话须有 `parentSessionID` 并匹配 tenant、project、owner 和 `agentID`。跨项目返回 404，非分叉会话或 Agent 不匹配返回 409。本轮使用 Sandbox 且未显式指定恢复来源时，提交事务检查分支自身的环境。存在 `Preparing` 或 `Active` 时返回 409。分支已有带确认检查点的 `Released` 环境，或已有 `Idle` 环境且它延续了父检查点、持久工作区或 Goal 工作区时，设置 `filesystem.persistWorkspace=true`。无父检查点的临时 `Idle` 工作区可沿用本轮的热复用设置。首次接续父检查点时，校验 `/workspace` 路径及 `profileId`（省略默认 `coding`），再冻结父 `restoreFromSandboxId` 并开启 `persistWorkspace`。中心在申请环境时核对检查点和 profile revision。
+
+上下文文件索引在 `filesystem.idleTTLSeconds > 0` 时标记可热领的同会话工作区产物。开启 `filesystem.persistWorkspace` 或指定 `filesystem.restoreFromSandboxId` 时，也标记对应持久工作区及确认恢复链上的产物。同一 Pod 中较早热复用代际的产物随工作区继续访问。
 
 ### 会话分支（Session Fork）
 
@@ -207,7 +218,7 @@ Agent 定义先通过 `/v1/agents` 创建、编辑与发布。应用执行必须
 - **截断边界与防交错**：`throughSeq` 省略时默认选取最新一条满足干净截断条件的已完成 `Final` 消息（空会话且无未终态 Run 时为 0）；显式传 `0` 创建空分支；显式传正数须落在某条 `Completed` Run 的 `Final` 消息上，且 `seq <= throughSeq` 涉及的全部 Run 均须为终态（`Completed`/`Failed`/`Canceled`，拒绝活跃态及 `Blocked`）且在 `seq > throughSeq` 无后续消息，防止被解除阻塞的交错 Run 切出半截轮次（违反返回 409，序号不存在返回 404）。单次分叉最多复制 5000 条消息，超限返回 400。
 - **标题与压缩水位**：省略 `title` 时按来源会话原子递增的 `fork_count` 自动生成 `<来源标题> (n)`（来源为空时默认 `Fork (n)`，按 UTF-8 边界截断至 200 字节内）。压缩摘要与水位从被复制且 `first_kept_seq - 1 <= throughSeq` 的已完成 Run 中推导最新有效值，既不丢失早期有效摘要，也不泄露截断点之后的未来摘要。
 - **消息与 Run 语义**：被复制的消息保留原 `seq` 与原 `runID` 溯源，新会话从 `throughSeq + 1` 继续编号；`GET /v1/sessions/{id}/runs` 仅返回分叉会话自身新创建的 Run，不复制旧 Run 或重复计费。
-- **LayerFS 检查点联动**：若截至 `throughSeq` 的最近一次使用沙箱的 `Completed` Run 存在进行中的环境（`Preparing`/`Active`，含保存未完成或 `SaveBlocked`），返回 409；若存在唯一 `Released` 且 `saved_checkpoint` 非空的记录，同步绑定 `restoreFromSandboxID`（不静默回退到更早轮次的陈旧检查点）。
+- **工作区检查点联动**。截至 `throughSeq` 的最近一次使用沙箱的 `Completed` Run 若有 `Preparing`、`Active` 或 `Idle` 环境，则返回 409。该轮启用了工作区持久化、有显式恢复来源或属于 Goal，且环境为 `Released` 但检查点为空时，也返回 409。同一沙箱的更高代际已覆盖该轮工作区时，该轮没有检查点也返回 409，包含临时工作区。唯一的 `Released` 环境含确认检查点时，分支绑定该环境的 `restoreFromSandboxID`。
 
 幂等键必填。同一 tenant、owner 内同键同输入返回原 Run，包括发布新版本之后的重试；同键不同输入返回 409。不同租户的相同 owner 和请求键不会重放另一租户的 Run。Agent、发布版本不存在或属于其他 tenant/owner 时返回 404。创建会话、Run、输入消息与事件在同一事务提交。应用服务凭据不能下发给浏览器；应用从已验证的用户与任务构造 scope，敏感操作仍动态检查业务权限。
 
@@ -238,7 +249,9 @@ Goal 是跨多个 Run 的内部控制面对象，不进入公开 API。
 
 Worker 通过共享存储 `ClaimEvaluation`/`RenewEvaluation` 领取并续期 Completed Run 的验收，失租后可由其他 Worker 在原窗口内接管，`evaluation_epoch` 拒绝旧 claim 的续期、回执与新派发。`ResumeEvaluation` 只挂接原环境，不重新申请沙箱；已有 Passed/Failed 回执时先推进 Goal，再尝试挂接环境清理，沙箱不可用不会阻挡已保存结果的推进，也不重跑命令。Error 回执不可变，排除自动领取；过期窗口不能恢复。真实子进程强杀后的接管已通过本机 PostgreSQL 与 HTTP 沙箱替身验证，真实 Kubernetes Guard 的期限接续仍待验证。
 
-Goal 的根 Run 自身使用文件工具集时，Sandbox 工作区默认申请必要保存。验收 Failed 后，`QueueGoalIteration` 等待原环境退出 Preparing/Active，再检查当前 Run epoch、profile 对应唯一 Released 环境且检查点非空，将来源沙箱 ID 冻结到下一 Run 的 `Filesystem.restoreFromSandboxId`。保存期间保持 Goal Active；检查点缺失、来源不唯一、AIO 或 `/workspace` 外的目录均阻断续跑。仅子 Agent 使用文件工具集时，下一轮沿用冻结绑定，跳过根 Run 的工作区恢复检查。Worker 不依据 Release 响应自行确认持久工作区保存，由中心完成回填和环境关闭。
+Goal 的根 Run 自身使用文件工具集时，Sandbox 工作区默认申请必要保存。验收 Failed 后，`QueueGoalIteration` 等当前 epoch 或已绑定物理沙箱的环境退出 `Preparing` 或 `Active`，按 Run epoch 和 profile 查找唯一可接续环境，并为下一轮设置 `filesystem.persistWorkspace=true`。前代为 `Idle` 时，清空 `restoreFromSandboxId`，下一轮申请由中心热领或在保存完成后自动冷恢复。前代为 `Released` 且有确认检查点时，下一轮冻结该来源 ID。保存期间保持 Goal Active。缺少可接续环境、来源不唯一、AIO 或 `/workspace` 外的目录均阻断续跑。仅子 Agent 使用文件工具集时，下一轮沿用冻结绑定并跳过根 Run 的工作区恢复检查。
+
+存量 PostgreSQL schema 升级见 [会话沙箱热复用升级](sandbox-center/session-reuse-upgrade.md)。
 
 Steering 只接受 Active Goal 的 Running Run，成功返回 204。`content` 去除首尾空白后不能为空，单条和待消费合并内容均不得超过 4096 字节，多条按事务顺序以换行合并。其他 owner 返回 404；Goal/Run 状态不允许返回 409。提交会重置 StallCount，但不增加预算。Worker 下一次模型调用前，在持租事务中同时清空 `pending_steer`、保存含纠偏内容的 checkpoint；后续轮次和接管执行继续携带这些指令。当前工具不会被中止。
 

@@ -153,7 +153,15 @@ func TestRenewMonotonic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ls, err := store.ActivateForRun(ctx, sb.ID, "pod-uid-1", in.RunID, "w1", in.RunEpoch, time.Now().Add(time.Hour))
+	ls, _, err := store.ActivateForRun(
+		ctx,
+		*sb,
+		"pod-uid-1",
+		in.RunID,
+		"w1",
+		in.RunEpoch,
+		time.Now().Add(time.Hour),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +215,15 @@ func TestOperationReceiptIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ls, err := store.ActivateForRun(ctx, sb.ID, "pod-uid-1", in.RunID, "w1", in.RunEpoch, time.Now().Add(time.Hour))
+	ls, _, err := store.ActivateForRun(
+		ctx,
+		*sb,
+		"pod-uid-1",
+		in.RunID,
+		"w1",
+		in.RunEpoch,
+		time.Now().Add(time.Hour),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +282,7 @@ func TestReleaseClosesLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.ActivateForRun(ctx, sb.ID, "pod-uid-1", in.RunID, "w1", in.RunEpoch, time.Now().Add(time.Hour))
+	_, _, err = store.ActivateForRun(ctx, *sb, "pod-uid-1", in.RunID, "w1", in.RunEpoch, time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,9 +360,9 @@ func TestRunAuthorizationClampsAndBlocksStaleWorker(t *testing.T) {
 		t.Fatalf("acquire replay with shifted wall-clock failed: sb=%+v err=%v", replaySB, err)
 	}
 
-	ls, err := store.ActivateForRun(
+	ls, _, err := store.ActivateForRun(
 		ctx,
-		sb.ID,
+		*sb,
 		"pod-auth-1",
 		"run-auth-1",
 		"worker-a",
@@ -442,9 +458,9 @@ func TestCompletedRunAllowsPostRunEvaluationOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ls, err := store.ActivateForRun(
+	ls, _, err := store.ActivateForRun(
 		ctx,
-		sb.ID,
+		*sb,
 		"pod-eval-1",
 		"run-eval-1",
 		"worker-a",
