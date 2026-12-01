@@ -10,13 +10,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
       GOWORK: "off"
     services:
@@ -51,7 +51,16 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache: false
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-v1-${{ runner.os }}-integration-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-v1-${{ runner.os }}-integration-
+            go-v1-${{ runner.os }}-
       - name: Run integration tests
         env:
           TEST_DATABASE_URL: postgres://agentic:agentic_test@127.0.0.1:5432/agentic?sslmode=disable

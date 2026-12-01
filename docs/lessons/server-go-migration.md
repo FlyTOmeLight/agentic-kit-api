@@ -24,4 +24,9 @@
 
 Swagger 等可选 HTTP 能力还需要入口通过 `Setup: service.SetupHTTP`（内部复用 `httpintegration.InstallDiagnostics`）安装；自 `server-go v0.17.1` 起，`httpintegration.Install` 在 `release` 模式下拒绝隐式或 `Fake` 鉴权，本项目各业务路由组由 Forge 中间件独立鉴权，因此通过 `service.SetupHTTP` 显式装配诊断、`/feature`、公开静态资源与 Console 代理，不安装全局 `FakeAuth`，并拒绝 `AuthEnable=true` 的静态资源与负值 `HTTPServer.WriteTimeout`（SSE 由 `stream.NewSSE` 清除单连接写超时）。配置字段存在并不代表入口已接入相应能力，应验证实际 HTTP 响应。动态配置重建 handler 时也要保持公开路径；本项目拒绝添加 `HTTPServer.APIBasePath`。
 
+自 `server-go v0.18.1` 起，还需显式遵守以下按需装配约定：
+- **数据库驱动按需注册**：`pkg/durable/store.go` 与 `internal/sandboxcenter/service_test.go` 空导入 `_ "github.com/FlyTOmeLight/server-go/db/postgres"`，避免静态拉入 SQLite/CGO、MySQL、ClickHouse 等无关驱动。
+- **嵌入式静态 Swagger**：通过 [doc/openapi/register.go](../../doc/openapi/register.go) 以 `//go:embed Agentic_swagger.json` 调用 `swagger.Register("Agentic", ...)`，不再生成或编译 `Agentic_docs.go` 与运行期 `swaggo/swag`；`Makefile` 的 `make doc` 使用 `--ot json,yaml` 并在 `SWAG_SCAN_DIRS` 中同时扫描 `$(FRAMEWORK_DIR)/errors` 与 `$(FRAMEWORK_DIR)/apierr`（因 `errors.Error` 为 `apierr.Error` 别名）。
+- **可选 HTTP 诊断按需导入**：`httpintegration` 不再默认静态引入 `server-go/metrics`；本项目当前仅导入 `server-go/swagger` 并故意省略 `server-go/metrics`，后续如需开启 `HTTPServer.MetricsEnable`，需在 `service/build.go` 补充 `_ "github.com/FlyTOmeLight/server-go/metrics"`。
+
 证据：[服务入口](../../cmd/server/main.go)、[默认配置](../../conf/server/config.toml)、[配置更新约束](../../service/build.go)、[公开路径回归测试](../../service/build_test.go)、[OpenAPI 与 Swagger 测试](../../service/openapi_test.go)。

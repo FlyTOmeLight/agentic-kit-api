@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,11 @@ import (
 )
 
 var sharedTestPool = testdb.NewSchemaPool[*gorm.DB](testdb.DefaultPoolSize())
+var testSchemaSeq atomic.Uint64
+
+func nextTestSchemaName() string {
+	return fmt.Sprintf("sandbox_test_%d_%d", time.Now().UnixNano(), testSchemaSeq.Add(1))
+}
 
 func TestMain(m *testing.M) {
 	os.Exit(runWithSharedTestStore(m))
@@ -59,7 +65,7 @@ func openSharedTestSession(ctx context.Context, dsn string) (*gorm.DB, *gorm.DB,
 	if err != nil {
 		return nil, nil, cleanup, err
 	}
-	schemaName = fmt.Sprintf("sandbox_test_%d", time.Now().UnixNano())
+	schemaName = nextTestSchemaName()
 	if err := db.Exec("CREATE SCHEMA " + schemaName).Error; err != nil {
 		return nil, nil, cleanup, err
 	}
@@ -126,7 +132,7 @@ func isolatedTestStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schemaName := fmt.Sprintf("sandbox_test_%d", time.Now().UnixNano())
+	schemaName := nextTestSchemaName()
 	if err := db.Exec("CREATE SCHEMA " + schemaName).Error; err != nil {
 		t.Fatal(err)
 	}

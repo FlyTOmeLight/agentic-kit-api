@@ -23,7 +23,7 @@ build:
 
 SWAG = $(shell go env GOPATH)/bin/swag
 FRAMEWORK_DIR = $(shell go list -m -f '{{.Dir}}' github.com/FlyTOmeLight/server-go)
-SWAG_SCAN_DIRS = internal/app/agent,internal/app/session,internal/app/run,internal/app/memory,internal/sandboxcenter,sdk/go/agenticv1,pkg/agent,pkg/browserpolicy,pkg/execution,pkg/memory,pkg/workspace,$(FRAMEWORK_DIR)/errors,$(shell go env GOROOT)/src/encoding/json
+SWAG_SCAN_DIRS = internal/app/agent,internal/app/session,internal/app/run,internal/app/memory,internal/sandboxcenter,sdk/go/agenticv1,pkg/agent,pkg/browserpolicy,pkg/execution,pkg/memory,pkg/workspace,$(FRAMEWORK_DIR)/errors,$(FRAMEWORK_DIR)/apierr,$(shell go env GOROOT)/src/encoding/json
 
 .PHONY: doc install-doc
 install-doc:
