@@ -188,3 +188,16 @@ API 控制面启用 `internal/client/tenant.go` 的真实租户中间件后，Wo
 - **决策写入失败保留响应**：`RecordDecision` 失败时内存 `PendingModel` 保留以便重试，但持久化 checkpoint 仍不含 PendingModel，恢复时上下文重建不受影响。注意两个方向都要成立：只清内存丢响应，只留持久化会让恢复失败。`TestRecordDecisionFailureKeepsBilledResponse` 与 `TestEinoCheckpointPrecedesToolAndUncertainOutcomeNeedsReview` 共同覆盖。
 
 双仓全量 `make integration`（含 `-race`）通过。边界不变：本地测试通过不代表生产部署完成，仓库仍无 CI workflow，摘要与决策恢复只覆盖单 Worker 视角，多 Worker 并发接管同一 Run 仍依赖租约互斥。
+
+## 明确零消费模型重试不能削弱 fail-closed 边界
+
+2026-12-03 为 `agentic-kit-worker` 落地 P2-9（明确零消费模型重试）时，三轮独立审查揭示了六类容易让零消费分类退化为 fail-open 或引发重复计费的真实边界，全部已在代码和回归测试中封堵：
+
+- **重定向与传输层重放**：默认 `http.Client` 跟随重定向（如 `POST -> 303 -> GET 429`）或 HTTP/2 GOAWAY 内部重放时，最终 429 不能证明原 POST 未消费。Engine 侧用 `ctx` 注入 `httptrace` 统计 `wroteHeadersCount`/`wroteBytes`，Transport 统计 `roundTrips`（且不包装 `RoundTrip` 错误，保留 `url.Error.Timeout()` 断言），凡 `roundTrips > 1` 或 `wroteHeadersCount > 1` 一律否决零消费分类。
+- **429 混合/非 JSON 消费正文**：`go-openai` 在 `{"error":...,"usage":...}` 时会丢弃 `usage` 仅返 `APIError`，在无 `error` 字段带 `usage`/`choices` 或 SSE `data: {"usage":...}` 时仅返 `RequestError`；Transport 在首次 429 有界窥视（≤64 KiB）并无损还原 `resp.Body`，只要正文含 `usage`/`choices`/`output`/SSE 迹象、超出上限或读流出错，一律保持 `Blocked`。
+- **真实 HTTP 状态守门（含 `Enabled=false`）**：`eino-ext` `convOrigAPIError` 会抽出内层 `APIError` 丢弃外层 `RequestError.HTTPStatusCode`（如 HTTP 500 + 异常 `param:{}`），而 POST 写出后上游回畸形响应行 `context_length_exceeded\r\n` 产生 `status==0`。凡经过真实 HTTP（`roundTrips > 0 || wroteBytes`），零消费 429 与 400 溢出/流式回退都必须观测到匹配的真实 HTTP 状态码，同时 429 畸形 `param:{}` 的 `insufficient_quota` 借助真实状态与窥视正文准确直进 `Failed`。
+- **dial/DNS 超时不进白名单**：Go 1.27 中 `net.errTimeout.Is(context.DeadlineExceeded) == true`，与超保守策略一致，所有超时（含 dial/DNS 超时、流首帧与分片空闲超时）一律保持 `Blocked`；仅非超时 TCP `dial`/DNS 失败与干净 429 放行（DNS `NXDOMAIN` 直进 `Failed`）。
+- **多块摘要单事务游标**：仅靠内存推进多块摘要游标或提前清空进度，在单块记账后/末块 `CompactRun` 前崩溃或 429 重入队时会重复调用已计费分块。校验完摘要正文后，在 `RecordUsageWithCost` 同事务提交 `SummaryProgress`（含输入 SHA-256 摘要、已消费计数与分片尾），直到 `CompactRun` 成功后才清除；可重试耗尽不包装 `summaryFailure`，避免永久打开 `SummaryConsecutiveFailures` 熔断器。
+- **跨进程冷却使用数据库时钟与上游 `Date` 头**：清 `InflightModel` 前基于 PostgreSQL `clock_timestamp()` 写入 `ModelRetryNotBefore`，接管者循环按数据库时钟等到期且不被 5 分钟上限提前清除；HTTP-date `Retry-After` 优先相对上游响应 `Date` 头换算，消除跨节点墙钟漂移。若模型前存在带 POST 重试的 L7 网关，应设 `[ModelRetry].Enabled = false` 回归纯 fail-closed。
+
+证据：Worker `TestClassifyZeroConsumption`、`TestModelRejectionRequiresOneRequestAndMatchingStatus`、`TestObserved429BodyControlsClassification`、`TestModelRetryWaitsForDatabaseDeadline`、`TestModelRetryHTTP`、`TestMalformedHTTPModelResponseBlocks`、`TestModelRetryBlocksAfterRedirect`、`TestModelRetryNetwork`、`TestModelRetryRequeuesWithoutRepeatingTool`、`TestModelRetryBackoffStateFailures`、`TestSummaryModelRetry`、`TestSummaryRetryResumesCompletedChunks`、`TestModelRetryPersistsAndWaitsOnDatabaseClock`、`TestProcessKillDuringModelRetryBackoff`、`TestParseRetryAfter`、`TestInspect429BodyKeepsSDKStream` 与 `GOWORK=off` 全量 `-race` 集成测试通过。

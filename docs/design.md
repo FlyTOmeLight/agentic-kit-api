@@ -56,7 +56,8 @@ Run 锁保护执行步骤，Session 锁保护消息编号。提交持有 Session
 | 中断位置 | 接管行为 |
 | --- | --- |
 | 任务已保存，尚未领取 | 新 worker 领取 |
-| 模型/摘要派发已标记，usage 未持久化 | fail-closed：Run 置 Blocked，不重放、不记 0；人工通过 unblock 接受未知消费后恢复 |
+| 模型/摘要派发已标记，usage 未持久化（非明确零消费） | fail-closed：Run 置 Blocked，不重放、不记 0；人工通过 unblock 接受未知消费后恢复 |
+| 模型/摘要收到明确零消费拒绝（HTTP 429、写头前非超时 TCP dial/DNS 失败） | Worker 清除在途标记，按数据库时钟记录冷却并执行指数退避重试（`429 insufficient_quota` 与 DNS `NXDOMAIN` 直接 `Failed`）；本地耗尽后走 `Store.Retry` |
 | 派发前 Worker 丢失（无 inflight marker） | 新 worker 正常恢复执行 |
 | 模型决策已保存，工具尚未开始 | 使用保存的工具名称、参数和调用编号 |
 | 工具意图保存，结果尚未保存 | ReadOnly 重试；Idempotent 使用同一编号重试；Unsafe 待确认 |
@@ -94,7 +95,7 @@ Worker 在模型调用前和上下文构建后各检查一次 Goal 预算。响�
 
 模型或摘要请求已派发、usage 尚未持久化时 Worker 崩溃，消费事实未知；自动重放会重复产生费用并可能重复执行工具，把未知消费记为 0 会绕过预算。Worker 在派发前通过 `Store.SaveState` 把 `State.InflightModel{Kind, Sequence}` 持久化，usage 与清除 marker 由 `RecordUsageWithCost` 在同一事务完成。接班人发现 marker 即提交 `BoundaryBlock`：Run 置 `Blocked`（非终态）、释放租约、关联 Active Goal 置 `GoalBlocked`、发出 `RunBlocked`；不 Build、不调用模型、不执行工具、不记 0。
 
-同进程内调用失败或摘要成功但 usage 未提交时，也保留 marker 并阻断；网络错误不能证明请求未发送。已知 usage 的主模型错误先记账再按原重试策略处理。摘要调用返回错误但 usage 已提交时，marker 已随记账事务清除，Run 记录 CompactionFailure 后正常继续，不会被误判为未知消费，也不重复记账。`SaveState` 走租户作用域，只认 lease 三元组且要求 Running；Blocked、过期、错 worker、错租户统一返回 `ErrLeaseLost`。SSE 在 Terminal 或 Blocked 且已追平事件序列后关闭流，调用方能确定收到 `RunBlocked`。
+同进程内调用失败或摘要成功但 usage 未提交时，默认仍保留 marker 并阻断；仅当 Worker 启用 `[ModelRetry]`（默认开启）且同时满足强类型明确零消费条件（无输出与 usage、流式尚未建立 200 响应流、未发生重定向或重复写头、真实 HTTP 429 且正文无消费/输出/SSE 迹象，或未写出请求字节时的非超时 TCP `dial`/DNS 错误）时，才清除在途标记：不可重试拒绝（`429 insufficient_quota`、DNS `NXDOMAIN`）直接收敛为 `Failed`；可重试瞬态失败先持久化清除 marker 并按数据库时钟写入冷却截止 `ModelRetryNotBefore`，再做指数退避 + Equal Jitter 重试（遵循 `Retry-After-Ms` / `Retry-After`，HTTP-date 优先相对上游 `Date` 响应头换算），重发前复查预算并重新持久化 marker；本地重试耗尽或服务端冷却超过 `MaxDelay` 时交由 `Store.Retry` 重新入队（摘要重试耗尽不计入 `SummaryConsecutiveFailures` 熔断，且多块摘要的校验结果与游标随 `RecordUsageWithCost` 同事务提交）。若模型前端经过自带 POST 重试的 L7 代理/路由器，应配置 `[ModelRetry].Enabled = false` 保持纯 fail-closed。已知 usage 的主模型错误先记账再按原重试策略处理。摘要调用返回错误但 usage 已提交时，marker 已随记账事务清除，Run 记录 CompactionFailure 后正常继续，不会被误判为未知消费，也不重复记账。`SaveState` 走租户作用域，只认 lease 三元组且要求 Running；Blocked、过期、错 worker、错租户统一返回 `ErrLeaseLost`。SSE 在 Terminal 或 Blocked 且已追平事件序列后关闭流，调用方能确定收到 `RunBlocked`。
 
 ## 人工恢复未知消费
 
