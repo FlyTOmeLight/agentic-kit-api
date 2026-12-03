@@ -97,6 +97,42 @@ func TestShippedConfigLoadsCheckpointPVC(t *testing.T) {
 	}
 }
 
+func TestOpsAllowlist(t *testing.T) {
+	t.Setenv("TENANT_ENDPOINT", "https://tenant.example.test")
+	t.Setenv("TENANT_SERVICE_API_KEY", "test-service-key-at-least-32-characters")
+	cfg, err := Load(filepath.Join("..", "..", "conf", "server", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Ops.AllowedServices) != 0 {
+		t.Fatalf("shipped Ops allowlist = %v, want empty", cfg.Ops.AllowedServices)
+	}
+	for _, tc := range []struct {
+		name                     string
+		ops, worker, propagation []string
+		wantErr                  string
+	}{
+		{name: "disabled"},
+		{name: "dedicated", ops: []string{"ops"}, worker: []string{"worker"}, propagation: []string{"app"}},
+		{name: "empty service", ops: []string{""}, wantErr: "nonempty trimmed names"},
+		{name: "untrimmed service", ops: []string{" ops"}, wantErr: "nonempty trimmed names"},
+		{name: "worker overlap", ops: []string{"ops"}, worker: []string{"ops"}, wantErr: "must not overlap"},
+		{name: "propagation overlap", ops: []string{"ops"}, propagation: []string{"ops"}, wantErr: "must not overlap"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := cfg
+			cfg.Ops.AllowedServices = tc.ops
+			cfg.Worker.AllowedServices = tc.worker
+			cfg.Tenant.AllowedPropagationServices = tc.propagation
+			err := cfg.ValidateAPI()
+			if tc.wantErr == "" && err != nil ||
+				tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("ValidateAPI() = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestShippedConfigTelemetry(t *testing.T) {
 	clearEnv(t, "TELEMETRY_ENABLED", "TELEMETRY_SERVICE_NAME", "TELEMETRY_OTLP_ENDPOINT",
 		"TELEMETRY_OTLP_INSECURE", "TELEMETRY_SAMPLE_RATIO", "METRICS_ENABLE", "ADMIN_LISTEN_ADDR")

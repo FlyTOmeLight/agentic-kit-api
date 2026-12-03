@@ -84,6 +84,10 @@ type Run struct {
 
 func (Run) TableName() string { return "durable_run" }
 
+const RunBlockedIndex = `
+CREATE INDEX IF NOT EXISTS durable_run_blocked ON durable_run (updated_at, id) WHERE status = 'Blocked';
+`
+
 // ContextSnapshot stores the opaque context envelope as JSON text so the
 // payload bytes and digest stay exactly as frozen.
 type ContextSnapshot execution.ContextSnapshot

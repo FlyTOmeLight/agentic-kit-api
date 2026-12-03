@@ -3,6 +3,7 @@ package durable
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
@@ -62,18 +63,38 @@ func (s *Store) Session(ctx context.Context, owner, id string) (*Session, error)
 }
 
 func (s *Store) Sessions(ctx context.Context, owner, agent, after string, limit int) ([]Session, error) {
-	if limit < 1 || limit > 100 {
+	return s.ListSessions(ctx, SessionListFilter{Owner: owner, AgentID: agent, After: after, Limit: limit})
+}
+
+// SessionListFilter narrows the owner-scoped session list.
+type SessionListFilter struct {
+	Owner, AgentID, Query, After string
+	Limit                        int
+}
+
+var sessionTitleEscape = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func (s *Store) ListSessions(ctx context.Context, filter SessionListFilter) ([]Session, error) {
+	if filter.Limit < 1 || filter.Limit > 100 || !utf8.ValidString(filter.Query) ||
+		strings.ContainsRune(filter.Query, 0) {
 		return nil, ErrInvalid
 	}
-	q := table.TenantQuery(ctx, s.db).Where("owner_id = ? AND id > ?", owner, after)
+	keyword := strings.TrimSpace(filter.Query)
+	if utf8.RuneCountInString(keyword) > 200 {
+		return nil, ErrInvalid
+	}
+	q := table.TenantQuery(ctx, s.db).Where("owner_id = ? AND id > ?", filter.Owner, filter.After)
 	if scope, scoped := access.FromContext(ctx); scoped {
 		q = q.Where("project_id = ?", scope.ProjectID)
 	}
-	if agent != "" {
-		q = q.Where("agent_id = ?", agent)
+	if filter.AgentID != "" {
+		q = q.Where("agent_id = ?", filter.AgentID)
+	}
+	if keyword != "" {
+		q = q.Where(`title ILIKE ? ESCAPE '\'`, "%"+sessionTitleEscape.Replace(keyword)+"%")
 	}
 	var records []table.Session
-	err := q.Order("id").Limit(limit).Find(&records).Error
+	err := q.Order("id").Limit(filter.Limit).Find(&records).Error
 	out := make([]Session, len(records))
 	for i, r := range records {
 		out[i] = *sessionFromRow(r)

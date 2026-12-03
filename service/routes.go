@@ -78,6 +78,14 @@ func (r *routes) register(router *core.RouterGroup) {
 	if r.callbackEnabled && len(r.authentication.Callback) > 0 {
 		r.run.RegisterCallbackRoutes(router.Group("", r.authentication.Callback...))
 	}
+	if len(r.authentication.Ops) > 0 {
+		ops := router.Group("/internal/v1/ops", r.authentication.Ops...)
+		r.run.RegisterOpsRoutes(ops)
+		r.memory.RegisterOpsRoutes(ops)
+		if r.sandboxStore != nil {
+			sandboxcenter.RegisterOpsRoutes(ops, r.sandboxStore)
+		}
+	}
 	v1 := router.Group("/v1", r.authentication.User...)
 	v1.Use(requireTenantScope)
 	r.agent.RegisterRoutes(v1)

@@ -21,7 +21,7 @@ type Service interface {
 		owner, sourceID string,
 		opts execpkg.ForkSessionOptions,
 	) (*execpkg.Session, error)
-	Sessions(ctx context.Context, owner, agent, after string, limit int) ([]execpkg.Session, error)
+	ListSessions(ctx context.Context, filter durable.SessionListFilter) ([]execpkg.Session, error)
 	Messages(ctx context.Context, owner, session string, after int64, limit int) ([]execpkg.SessionMessage, error)
 	SessionRuns(ctx context.Context, owner, session, after string, limit int) ([]execpkg.Run, error)
 	Submit(
@@ -82,8 +82,8 @@ func (s *service) ForkSession(
 	return s.store.ForkSession(ctx, owner, sourceID, opts)
 }
 
-func (s *service) Sessions(ctx context.Context, owner, agent, after string, limit int) ([]execpkg.Session, error) {
-	return s.store.Sessions(ctx, owner, agent, after, limit)
+func (s *service) ListSessions(ctx context.Context, filter durable.SessionListFilter) ([]execpkg.Session, error) {
+	return s.store.ListSessions(ctx, filter)
 }
 
 func (s *service) Messages(

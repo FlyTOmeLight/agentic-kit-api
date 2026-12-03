@@ -13,7 +13,7 @@ Go 请求与响应类型统一定义在 [sdk](../sdk/go/agenticv1)，调用方�
 | POST /v1/agents/{id}/publish | 发布当前 revision | revision |
 | GET /v1/agents/{id}/versions/{number} | 读取不可变版本 | 无 |
 | POST /v1/sessions | 创建会话，返回 201 | agentID、可选 title |
-| GET /v1/sessions | 会话列表 | 可选 agentID；after、limit |
+| GET /v1/sessions | 会话列表 | 可选 agentID、query、after、limit |
 | GET /v1/sessions/{id} | 读取会话及 messageSeq（含分叉来源与检查点关联） | 无 |
 | POST /v1/sessions/{id}/fork | 从指定已完成截止序号分叉创建新会话，返回 201 | 可选 throughSeq、title |
 | POST /v1/sessions/{id}/messages | 提交用户消息并创建任务 | query、可选 attachments；Idempotency-Key header 必填 |
@@ -71,6 +71,8 @@ artifact 出站请求统一使用 API 自身的 `Tenant.ServiceAPIKey` 作为 Be
 提交消息返回 202 和 Run；同一 tenant、owner 的相同请求编号和相同输入重试返回 200 和原任务，不重复保存用户消息，也不重放其他租户的 Run。发布新版本不改变该行为。请求编号重复但输入不同、同一会话已有活动任务、无效状态转换返回 409。
 
 列表返回 `{"items":[]}`。默认 limit=50；Agent、会话、任务列表最多 100 项，按 ID 升序，after 是上一页最后一项 ID。ID 排序不代表创建时间。消息列表最多 200 项，按会话内 seq 升序，after 默认 0，下一页使用上一页最后一项 seq。Agent、会话和消息时间以 UTC RFC3339 返回。
+
+会话列表的 `query` 在去除首尾空白后按标题做不区分大小写的字面子串匹配。`%`、`_` 和反斜杠按普通字符匹配，支持中文。省略或只传空白等同于无筛选。去除首尾空白后最多 200 个 Unicode 字符，含 NUL 或无效 UTF-8 返回 400。该条件可与 `agentID`、`after`、`limit` 一起使用，列表仍限定在当前验证过的租户、项目和 owner。
 
 消息包含 sessionID、seq、runID、kind、role、content、可选 toolCalls/toolCallID 与 attachments/artifacts、createdAt。kind 包括 User、Assistant、Final、Tool、ClarificationAnswer、ReviewResult。助手工具决策保存为 Assistant，最终回复保存为 Final；澄清回答与人工确认属于工具结果，role 为 tool。通过 toolCallID 与助手 toolCalls 中的 ID 配对。失败和取消从 Run 状态及 Event 读取，不伪造成助手回复。
 
@@ -332,3 +334,18 @@ AgentConfig 可设置 `toolsets:["filesystem"]`，并将平台结束工具设为
 本 API 不提供评测实验、dataset、项目工作台、试运行产品入口或 Coding 发布审批。调用方负责这些业务及其持久化，只通过通用 Agent 和 Execution 接口发起执行。`spec.scope` 中的 tenantID、projectID、actorID、taskID、roundID 是执行上下文，不代表本 API 拥有项目成员或权限模型，也不作为授权证明。
 
 本仓库不提供 eval/migrate CLI；数据库由部署方在接收业务请求前准备。已有业务表不随接口移除自动删除。
+## 异常滞留态运维巡检
+
+`/internal/v1/ops/*` 仅在 `[Ops].AllowedServices` 非空时注册。调用方使用 Forge 服务 Bearer 凭据，无需提供用户或租户传播身份。没有合法服务凭据返回 401，服务未列入 Ops 白名单返回 403。这组接口只读，不纳入公开 SDK。沙箱巡检只需数据库，未启用 K8s Provider 时也可使用。
+
+| 路径（GET） | 结果 | 年龄锚点与排序 |
+| --- | --- | --- |
+| `/internal/v1/ops/blocked-runs` | `Blocked` Run 元数据、脱敏的错误摘要、可选模型在途类型与序号 | `updatedAt`、`id` 升序 |
+| `/internal/v1/ops/save-blocked-sandboxes` | `SaveBlocked` 沙箱元数据、必要保存与检查点重试次数 | `stoppedAt`（缺失时使用 `createdAt`）、`id` 升序 |
+| `/internal/v1/ops/memory-operations` | Memory 回执元数据（含请求键和归档锁是否存在） | `createdAt`、`id` 升序 |
+
+三条接口均支持可选的 `tenantID`、`ownerID`、`minAgeSeconds`、`cursor` 和 `limit`。前两条还支持 `projectID`。筛选 owner 或 project 时必须提供 `tenantID`。`limit` 取 1～100，默认 50。`minAgeSeconds` 取 0～31536000，默认 0，使用数据库语句开始时间计算年龄。数据库查询限时 5 秒，审计日志记录服务名、过滤条件和返回条数。
+
+Memory 默认仅查 `Pending`，包括待停用和无归档配置的回执。`status` 可显式设为 `Pending`、`Rejected` 或 `Pending,Rejected`。包含 `Rejected` 时必须提供 `tenantID`。可选 `opType` 取 `Create`、`Update`、`Restore` 或 `Retire`。
+
+响应为 `{"items":[...],"nextCursor":"..."}`。有后续结果时服务端返回 `nextCursor`，沿用当前筛选条件并将它传给下一页的 `cursor`。无后续结果时省略 `nextCursor`，空结果返回 `{"items":[]}`。参数无效返回 400。响应字段见 [OpenAPI](../doc/openapi/Agentic_swagger.yaml)。存量库上线顺序见 [巡检索引升级](ops-inspection-upgrade.md)。

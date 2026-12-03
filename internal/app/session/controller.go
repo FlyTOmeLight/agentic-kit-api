@@ -140,6 +140,7 @@ func (h *Controller) forkSession(c *core.Context) {
 // @Param limit query int false "每页数量" default(50) minimum(1) maximum(100)
 // @Param after query string false "上一页末项游标"
 // @Param agentID query string false "按 Agent 过滤"
+// @Param query query string false "Optional case-insensitive title substring filter (max 200 Unicode characters)"
 // @Success 200 {object} agenticv1.Page[agenticv1.Session] "成功"
 // @Failure 400 {object} serrors.Error "参数无效"
 // @Failure 401 {object} serrors.Error "身份校验失败"
@@ -151,13 +152,9 @@ func (h *Controller) listSessions(c *core.Context) {
 		serrors.AbortWithError(c, err)
 		return
 	}
-	items, err := h.service.Sessions(
-		c.Request.Context(),
-		auth.UserID(c),
-		req.AgentID,
-		req.After,
-		req.Limit,
-	)
+	items, err := h.service.ListSessions(c.Request.Context(), durable.SessionListFilter{
+		Owner: auth.UserID(c), AgentID: req.AgentID, Query: req.Query, After: req.After, Limit: req.Limit,
+	})
 	if err != nil {
 		apperror.Respond(c, err)
 		return

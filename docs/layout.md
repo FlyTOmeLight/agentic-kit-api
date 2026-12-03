@@ -23,17 +23,19 @@ Agent、Session、Run 通过消费方接口调用共享事务。Memory 的人工
 
 项目工作台、成员权限等级、模板、dataset、评测和 Coding 发布审批属于调用方业务。本仓库不实现这些路由、类型、表模型或出站检查。Execution Scope 中的 tenant/project/actor/task 是调用方提供的执行上下文，用于会话隔离和快照，不触发项目业务查询。
 
-请求日志、Recovery、404/405、错误渲染、binder 与 SSE 传输复用 server-go。身份和鉴权已接入 forge-tenant-api v0.13.0 middleware。用户路由要求已验证租户，middleware 将 tenant/project 写入请求的 `access.Scope`，路由末端再次拒绝空租户；内部 execution/goal/lease 使用服务白名单控制的 propagation，同样强制租户 scope。sandbox 使用独立服务白名单，申请的 tenant/owner 仍来自可信请求体；callback 默认不注册，启用需同时配置签名密钥、来源和服务白名单。不在本仓库维护第二套静态 token、会话或 CSRF 校验。
+请求日志、Recovery、404/405、错误渲染、binder 与 SSE 传输复用 server-go。身份和鉴权使用 forge-tenant-api v0.13.0 middleware。用户路由与内部 execution/goal/lease 都要求已验证租户，内部路由另校验传播服务白名单。sandbox 使用独立服务白名单，申请的 tenant/owner 来自可信请求体。callback 需同时配置签名密钥、来源和服务白名单才会启用。
+
+`/internal/v1/ops/*` 由 Forge 服务认证与独立的 `[Ops].AllowedServices` 共同保护。该组默认关闭，启用后允许专用服务跨租户执行只读巡检，因此禁止白名单与 propagation、Worker 重叠。沙箱的巡检直接使用数据库存储，K8s Provider 可保持关闭。公开 SDK 只提供用户侧会话关键词筛选。
 
 修改 HTTP 行为时同步 [接口契约](api.md)、SDK 和调用方。Controller 注释与 SDK 标签是文档来源，通过 `make doc` 生成 `doc/openapi`，不直接编辑生成文件。
 
 ## 共享持久化边界
 
-`internal/table` 是 GORM 表模型、表名、约束和索引的唯一来源，包括 Run、Goal、Sandbox、MemoryEntry 和 MemoryOperation。`internal/schema.Init` 在持有 advisory lock 的事务中对这些模型执行 AutoMigrate，`service.Build` 在接收请求前调用。公开的 `durable.Store.InitSchema` 供测试与联合验证使用。初始化面向空库或空 schema。旧库的租户归属回填、版本正文迁移和索引调整由部署方另行处理。
+Run、Goal、MemoryEntry 和 MemoryOperation 的 GORM 模型、约束和索引定义在 `internal/table`，Sandbox 模型和索引定义在 `internal/sandboxcenter`。`internal/schema.Init` 在持有 advisory lock 的事务中对这些模型执行 AutoMigrate，`service.Build` 在接收请求前调用。公开的 `durable.Store.InitSchema` 供测试与联合验证使用。初始化面向空库或空 schema。旧库的租户归属回填、版本正文迁移和索引调整由部署方另行处理。
 
 Memory 的主题部分唯一索引为 `memory_entry_subject_identity`，约束完整 scope、agent、kind 和非空 subjectKey。空主题不参与唯一性检查。
 
-表模型可以复用公开领域类型，不依赖 durable 或 HTTP。执行查询和事务位于 `pkg/durable`，Memory 查询和事务位于 `internal/app/memory`，均使用 table 模型并显式转换公开对象；不对外暴露私有表类型或保留旧模型副本。MemoryOperation 保存 2 分钟 archive claim；事务外远端调用总预算为 1 分钟，绑定和版本写回要求 claim token 仍有效，完成或出错时释放。配置归档时，API 启动后立即恢复一轮 Pending，之后每 30 秒一轮，单轮最多 20 条、预算 2 分钟；仅继续 Create/Update/Restore，不自动重试 Rejected，停机时未完成项保持 Pending。当前不提供常驻运维 Pending 列表。
+表模型可以复用公开领域类型，不依赖 durable 或 HTTP。执行查询和事务位于 `pkg/durable`，Memory 查询和事务位于 `internal/app/memory`，均使用 table 模型并显式转换公开对象。MemoryOperation 保存 2 分钟 archive claim。事务外远端调用总预算为 1 分钟，绑定和版本写回要求 claim token 仍有效，完成或出错时释放。配置归档时，API 启动后立即恢复一轮 Pending，之后每 30 秒一轮，单轮最多 20 条、预算 2 分钟。后台只继续 Create/Update/Restore，停机时未完成项保持 Pending。运维可通过受控巡检查询滞留的 Pending，以及指定租户的 Rejected。存量库需在上线前[并发创建部分索引](ops-inspection-upgrade.md)。
 HTTP 用户与 propagation 请求通过已验证的 `access.Scope` 限制 tenant，再结合 owner 校验对象归属。`table.TenantQuery` 在 context 有 scope 时约束 `tenant_id`；可信 worker 直接调用 Store 时无 HTTP scope 的既有契约仍保留，不能据此省略 HTTP 末端的租户校验。
 
 表模型可以复用 SDK 领域类型，不依赖 durable 或 HTTP。Agent 的单表查询位于 `internal/table/agent_query.go`，业务事务位于 `internal/app/agent`；其已发布正文通过 `internal/client/artifact.go` 保存到 artifact-go，本地 `agent_version` 只保存版本号与远端引用。执行查询和一致性事务位于 `pkg/durable`，使用 table 模型并显式转换公开对象；不对外暴露私有表类型或保留旧模型副本。

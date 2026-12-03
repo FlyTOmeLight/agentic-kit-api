@@ -26,6 +26,7 @@ type Authentication struct {
 	User         []core.HandlerFunc
 	Service      []core.HandlerFunc
 	Worker       []core.HandlerFunc
+	Ops          []core.HandlerFunc
 	Propagation  []core.HandlerFunc
 	Callback     []core.HandlerFunc
 	ProjectRead  access.ProjectReadCheck
@@ -83,6 +84,9 @@ func New(
 	if len(cfg.Worker.AllowedServices) > 0 && len(authentication.Worker) == 0 {
 		return nil, errors.New("API requires configured worker service authentication")
 	}
+	if len(cfg.Ops.AllowedServices) > 0 && len(authentication.Ops) == 0 {
+		return nil, errors.New("API requires configured ops service authentication")
+	}
 	if cfg.Callback.Enabled && len(authentication.Callback) == 0 {
 		return nil, errors.New("API requires callback service authentication")
 	}
@@ -94,6 +98,9 @@ func New(
 	}
 	if len(cfg.Worker.AllowedServices) == 0 {
 		authentication.Worker = nil
+	}
+	if len(cfg.Ops.AllowedServices) == 0 {
+		authentication.Ops = nil
 	}
 	a := &API{
 		log: log, store: store, redis: cache,

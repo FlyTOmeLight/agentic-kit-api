@@ -97,6 +97,10 @@ CREATE INDEX IF NOT EXISTS memory_operation_proposal_id
 ON memory_operation (proposal_id) WHERE proposal_id != '';
 `
 
+const MemoryOperationPendingIndex = `
+CREATE INDEX IF NOT EXISTS memory_operation_pending ON memory_operation (created_at, id) WHERE status = 'Pending';
+`
+
 // MemoryEntryFromDomain converts the pure domain value to its table row.
 func MemoryEntryFromDomain(e *memory.Entry) *MemoryEntry {
 	return &MemoryEntry{

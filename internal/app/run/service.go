@@ -3,11 +3,13 @@ package run
 import (
 	"context"
 
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/opsquery"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
 )
 
 // Service is the transactional behavior required by this HTTP module.
 type Service interface {
+	ListBlockedRuns(ctx context.Context, filter opsquery.Filter) ([]durable.BlockedRun, error)
 	Get(ctx context.Context, owner, id string) (*durable.Run, error)
 	Trace(ctx context.Context, owner, id string, after int64) (*durable.RunTrace, error)
 	Cancel(ctx context.Context, owner, id string) error

@@ -182,6 +182,7 @@ Worker 不访问 `artifact-go`，`[Redis]` 为可选配置（配置后推送逐 
 * **沙箱控制面路由（`/v1/sandboxes/*`）**：`Sandbox.AllowedServices` 为空时不注册；启用后使用独立服务认证与白名单，申请的 `tenantId`/`ownerId` 来自可信调用方请求体，不从 Forge 用户 scope 推导。
 * **外部回调路由（`/internal/v1/executions/{id}/callback`）**：默认不注册，仅在 `Callback.Enabled=true` 且已装配 callback 服务认证时注册；启动必须配置 `SigningSecret`、`AllowedSources`、`AllowedServices`，请求需同时通过服务认证、来源白名单与 HMAC-SHA256 校验。上述 HTTP 门槛不影响可信 Worker 直接调用 Store 时无 HTTP scope 的内部契约。
 * **Worker 受控读取路由（`/internal/v1/worker/runs/{id}/skills/read`）**：默认不注册，仅在 `[Worker].AllowedServices` 非空并装配服务认证时注册；供 Worker 凭当前有效任务租约（`workerID` + `epoch` + 未过期租约与截止时间）按需读取该 Run 冻结清单内的 Skill 正文，API 使用 Run 自身冻结的权威 `tenant/project/owner` 通过 `artifact-go` 短期下载凭证读取。
+* **运维只读巡检路由（`/internal/v1/ops/*`）**：默认不注册，仅在 `[Ops].AllowedServices` 非空并装配独立服务认证时注册，且禁止与 `Tenant.AllowedPropagationServices` 或 `Worker.AllowedServices` 重叠；提供 `blocked-runs`、`save-blocked-sandboxes` 与 `memory-operations` 三条脱敏只读巡检端点（不返回业务正文、检查点或内部校验令牌）。
 * **内置探针与 SSE 要求**：server-go HTTPHost 自动提供免鉴权的 `/ping`、`/healthz`、`/livez`、`/readyz`、`/version` 探针；开启 `HTTPServer.SwaggerEnable` 可访问 `/swagger/`。`HTTPServer.WriteTimeout` 必须非负（[conf/server/config.toml](conf/server/config.toml#L9) 默认 `60000` 毫秒），SSE 端点通过 `stream.NewSSE` 清除单连接总写超时并按事件控制写期限，`APIBasePath` 为空。
 
 #### Artifact 出站与可选 `[Artifact]`（Memory 归档）

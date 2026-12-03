@@ -46,6 +46,7 @@ type MemoryRecallFilter struct {
 type ListSessionsOptions struct {
 	PageOptions
 	AgentID string `json:"-" form:"agentID"`
+	Query   string `json:"-" form:"query"`
 }
 
 type ListMessagesOptions struct {

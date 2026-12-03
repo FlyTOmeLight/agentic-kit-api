@@ -69,6 +69,10 @@ type Sandbox struct {
 
 func (Sandbox) TableName() string { return "sandbox" }
 
+const SandboxSaveBlockedIndex = `
+CREATE INDEX IF NOT EXISTS sandbox_save_blocked ON sandbox ((COALESCE(stopped_at, created_at)), id) WHERE status = 'SaveBlocked';
+`
+
 // Lease is the exclusive admission token for a sandbox generation.
 type Lease struct {
 	ID                       string     `gorm:"type:text;primaryKey;not null" json:"id"`

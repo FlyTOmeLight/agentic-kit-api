@@ -73,6 +73,7 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 			Propagation: []gin.HandlerFunc{func(c *gin.Context) { c.Next() }},
 			Callback:    []gin.HandlerFunc{func(c *gin.Context) { c.Next() }},
 			Worker:      []gin.HandlerFunc{func(c *gin.Context) { c.Next() }},
+			Ops:         []gin.HandlerFunc{func(c *gin.Context) { c.Next() }},
 		},
 		execution.PricingCatalog{},
 	).register(router.Group(""))

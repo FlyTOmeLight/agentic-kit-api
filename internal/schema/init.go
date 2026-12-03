@@ -44,6 +44,7 @@ func Init(ctx context.Context, db *gorm.DB) error {
 		for _, index := range []string{
 			table.MemoryEntrySubjectUnique, table.MemoryEntryProjectActive, table.MemoryOperationEntryRevision,
 			table.MemoryOperationProposalIndex, table.MemoryProposalIndexes, table.MemoryEntrySearchVectorGIN,
+			table.RunBlockedIndex, sandboxcenter.SandboxSaveBlockedIndex, table.MemoryOperationPendingIndex,
 		} {
 			if err := tx.Exec(index).Error; err != nil {
 				return err

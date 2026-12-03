@@ -96,3 +96,7 @@ Timeout = 5000
 # (e.g. on-demand read of frozen skill files). Empty disables those routes.
 [Worker]
 AllowedServices = []
+
+# Enable read-only inspection with a dedicated service identity.
+# [Ops]
+# AllowedServices = ["ops-inspector"]

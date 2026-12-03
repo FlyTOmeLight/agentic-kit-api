@@ -46,6 +46,9 @@ func (c *sessionClient) List(ctx context.Context, req *ListSessionsRequest) (*Pa
 	if req.AgentID != "" {
 		q.Set("agentID", req.AgentID)
 	}
+	if req.Query != "" {
+		q.Set("query", req.Query)
+	}
 	return jsonResult[Page[Session]](
 		ctx,
 		c.transport,

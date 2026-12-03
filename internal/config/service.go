@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,7 @@ type Service struct {
 	Sandbox       SandboxConfig
 	Browser       BrowserConfig
 	Worker        WorkerConfig
+	Ops           OpsConfig
 	Callback      CallbackConfig
 	Artifact      Artifact
 	AgentArtifact ArtifactConfig
@@ -72,6 +74,11 @@ type CallbackConfig struct {
 // WorkerConfig wires service authentication for trusted worker control-plane callbacks
 // (such as on-demand read of frozen skill files). Empty disables those routes.
 type WorkerConfig struct {
+	AllowedServices []string
+}
+
+// OpsConfig enables read-only cross-tenant inspection for dedicated services.
+type OpsConfig struct {
 	AllowedServices []string
 }
 
@@ -212,12 +219,21 @@ func (cfg Service) ValidateAPI() error {
 		{name: "Callback.AllowedServices", values: cfg.Callback.AllowedServices},
 		{name: "Sandbox.AllowedServices", values: cfg.Sandbox.AllowedServices},
 		{name: "Worker.AllowedServices", values: cfg.Worker.AllowedServices},
+		{name: "Ops.AllowedServices", values: cfg.Ops.AllowedServices},
 		{name: "Tenant.AllowedPropagationServices", values: cfg.Tenant.AllowedPropagationServices},
 	} {
 		for _, value := range list.values {
 			if value == "" || strings.TrimSpace(value) != value {
 				return errors.New(list.name + " must contain nonempty trimmed names")
 			}
+		}
+	}
+	for _, service := range cfg.Ops.AllowedServices {
+		if slices.Contains(cfg.Tenant.AllowedPropagationServices, service) ||
+			slices.Contains(cfg.Worker.AllowedServices, service) {
+			return errors.New(
+				"Ops.AllowedServices must not overlap Tenant.AllowedPropagationServices or Worker.AllowedServices",
+			)
 		}
 	}
 	return cfg.Artifact.validate()

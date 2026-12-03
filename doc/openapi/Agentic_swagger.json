@@ -823,6 +823,295 @@
                 }
             }
         },
+        "/internal/v1/ops/blocked-runs": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Ops"
+                ],
+                "summary": "巡检 Blocked 任务",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "租户 ID",
+                        "name": "tenantID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "项目 ID，须同时提供 tenantID",
+                        "name": "projectID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Owner ID，须同时提供 tenantID",
+                        "name": "ownerID",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 31536000,
+                        "minimum": 0,
+                        "type": "integer",
+                        "default": 0,
+                        "description": "最短滞留秒数",
+                        "name": "minAgeSeconds",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "上一页返回的 nextCursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "每页数量",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "成功",
+                        "schema": {
+                            "$ref": "#/definitions/run.BlockedRunPage"
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "服务身份校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "服务不在巡检白名单",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/ops/memory-operations": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Ops"
+                ],
+                "summary": "巡检 Memory 操作回执",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "租户 ID，查询 Rejected 时必填",
+                        "name": "tenantID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Owner ID，须同时提供 tenantID",
+                        "name": "ownerID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "default": "Pending",
+                        "description": "Pending、Rejected 或 Pending,Rejected",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "Create",
+                            "Update",
+                            "Restore",
+                            "Retire"
+                        ],
+                        "type": "string",
+                        "description": "操作类型",
+                        "name": "opType",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 31536000,
+                        "minimum": 0,
+                        "type": "integer",
+                        "default": 0,
+                        "description": "最短滞留秒数",
+                        "name": "minAgeSeconds",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "上一页返回的 nextCursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "每页数量",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "成功",
+                        "schema": {
+                            "$ref": "#/definitions/memory.StalledMemoryOperationPage"
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "服务身份校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "服务不在巡检白名单",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/internal/v1/ops/save-blocked-sandboxes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Ops"
+                ],
+                "summary": "巡检 SaveBlocked 沙箱",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "租户 ID",
+                        "name": "tenantID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "项目 ID，须同时提供 tenantID",
+                        "name": "projectID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Owner ID，须同时提供 tenantID",
+                        "name": "ownerID",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 31536000,
+                        "minimum": 0,
+                        "type": "integer",
+                        "default": 0,
+                        "description": "最短滞留秒数",
+                        "name": "minAgeSeconds",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "上一页返回的 nextCursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "每页数量",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "成功",
+                        "schema": {
+                            "$ref": "#/definitions/sandboxcenter.SaveBlockedSandboxPage"
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "服务身份校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "服务不在巡检白名单",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/worker/runs/{id}/skills/read": {
             "post": {
                 "security": [
@@ -3081,6 +3370,12 @@
                         "description": "按 Agent 过滤",
                         "name": "agentID",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional case-insensitive title substring filter (max 200 Unicode characters)",
+                        "name": "query",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -5197,6 +5492,70 @@
                 }
             }
         },
+        "memory.StalledMemoryOperationItem": {
+            "type": "object",
+            "properties": {
+                "actorID": {
+                    "type": "string"
+                },
+                "archiveClaimed": {
+                    "type": "boolean"
+                },
+                "archiveUntil": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "entryID": {
+                    "type": "string"
+                },
+                "errorReason": {
+                    "type": "string"
+                },
+                "expectedRevision": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "opType": {
+                    "type": "string"
+                },
+                "ownerID": {
+                    "type": "string"
+                },
+                "proposalID": {
+                    "type": "string"
+                },
+                "requestKey": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tenantID": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "memory.StalledMemoryOperationPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/memory.StalledMemoryOperationItem"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                }
+            }
+        },
         "memory.Version": {
             "type": "object",
             "properties": {
@@ -5292,6 +5651,73 @@
                 },
                 "versionRef": {
                     "$ref": "#/definitions/memory.VersionRef"
+                }
+            }
+        },
+        "run.BlockedRunItem": {
+            "type": "object",
+            "properties": {
+                "attempt": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deadline": {
+                    "type": "string"
+                },
+                "epoch": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "goalID": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "inflightKind": {
+                    "type": "string"
+                },
+                "inflightSequence": {
+                    "type": "integer"
+                },
+                "maxAttempts": {
+                    "type": "integer"
+                },
+                "ownerID": {
+                    "type": "string"
+                },
+                "parentRunID": {
+                    "type": "string"
+                },
+                "projectID": {
+                    "type": "string"
+                },
+                "sessionID": {
+                    "type": "string"
+                },
+                "tenantID": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "run.BlockedRunPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/run.BlockedRunItem"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
                 }
             }
         },
@@ -5651,6 +6077,70 @@
                     "type": "integer"
                 },
                 "workspaceUid": {
+                    "type": "string"
+                }
+            }
+        },
+        "sandboxcenter.SaveBlockedSandboxItem": {
+            "type": "object",
+            "properties": {
+                "checkpointRetryCount": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "generation": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "ownerID": {
+                    "type": "string"
+                },
+                "podUID": {
+                    "type": "string"
+                },
+                "projectID": {
+                    "type": "string"
+                },
+                "requiredSave": {
+                    "type": "boolean"
+                },
+                "reusable": {
+                    "type": "boolean"
+                },
+                "sessionID": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "stoppedAt": {
+                    "type": "string"
+                },
+                "tenantID": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "workspaceUID": {
+                    "type": "string"
+                }
+            }
+        },
+        "sandboxcenter.SaveBlockedSandboxPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/sandboxcenter.SaveBlockedSandboxItem"
+                    }
+                },
+                "nextCursor": {
                     "type": "string"
                 }
             }

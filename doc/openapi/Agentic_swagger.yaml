@@ -1078,6 +1078,48 @@ definitions:
       summary:
         type: string
     type: object
+  memory.StalledMemoryOperationItem:
+    properties:
+      actorID:
+        type: string
+      archiveClaimed:
+        type: boolean
+      archiveUntil:
+        type: string
+      createdAt:
+        type: string
+      entryID:
+        type: string
+      errorReason:
+        type: string
+      expectedRevision:
+        type: integer
+      id:
+        type: string
+      opType:
+        type: string
+      ownerID:
+        type: string
+      proposalID:
+        type: string
+      requestKey:
+        type: string
+      status:
+        type: string
+      tenantID:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  memory.StalledMemoryOperationPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/memory.StalledMemoryOperationItem'
+        type: array
+      nextCursor:
+        type: string
+    type: object
   memory.Version:
     properties:
       active:
@@ -1141,6 +1183,50 @@ definitions:
         type: integer
       versionRef:
         $ref: '#/definitions/memory.VersionRef'
+    type: object
+  run.BlockedRunItem:
+    properties:
+      attempt:
+        type: integer
+      createdAt:
+        type: string
+      deadline:
+        type: string
+      epoch:
+        type: integer
+      error:
+        type: string
+      goalID:
+        type: string
+      id:
+        type: string
+      inflightKind:
+        type: string
+      inflightSequence:
+        type: integer
+      maxAttempts:
+        type: integer
+      ownerID:
+        type: string
+      parentRunID:
+        type: string
+      projectID:
+        type: string
+      sessionID:
+        type: string
+      tenantID:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  run.BlockedRunPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/run.BlockedRunItem'
+        type: array
+      nextCursor:
+        type: string
     type: object
   run.createGoalRequest:
     properties:
@@ -1382,6 +1468,48 @@ definitions:
       version:
         type: integer
       workspaceUid:
+        type: string
+    type: object
+  sandboxcenter.SaveBlockedSandboxItem:
+    properties:
+      checkpointRetryCount:
+        type: integer
+      createdAt:
+        type: string
+      generation:
+        type: integer
+      id:
+        type: string
+      ownerID:
+        type: string
+      podUID:
+        type: string
+      projectID:
+        type: string
+      requiredSave:
+        type: boolean
+      reusable:
+        type: boolean
+      sessionID:
+        type: string
+      status:
+        type: string
+      stoppedAt:
+        type: string
+      tenantID:
+        type: string
+      updatedAt:
+        type: string
+      workspaceUID:
+        type: string
+    type: object
+  sandboxcenter.SaveBlockedSandboxPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/sandboxcenter.SaveBlockedSandboxItem'
+        type: array
+      nextCursor:
         type: string
     type: object
   sandboxcenter.acquireRequest:
@@ -2000,6 +2128,199 @@ paths:
       summary: 查询内部执行入口健康状态
       tags:
       - Run
+  /internal/v1/ops/blocked-runs:
+    get:
+      parameters:
+      - description: 租户 ID
+        in: query
+        name: tenantID
+        type: string
+      - description: 项目 ID，须同时提供 tenantID
+        in: query
+        name: projectID
+        type: string
+      - description: Owner ID，须同时提供 tenantID
+        in: query
+        name: ownerID
+        type: string
+      - default: 0
+        description: 最短滞留秒数
+        in: query
+        maximum: 31536000
+        minimum: 0
+        name: minAgeSeconds
+        type: integer
+      - description: 上一页返回的 nextCursor
+        in: query
+        name: cursor
+        type: string
+      - default: 50
+        description: 每页数量
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            $ref: '#/definitions/run.BlockedRunPage'
+        "400":
+          description: 参数无效
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "401":
+          description: 服务身份校验失败
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: 服务不在巡检白名单
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 巡检 Blocked 任务
+      tags:
+      - Ops
+  /internal/v1/ops/memory-operations:
+    get:
+      parameters:
+      - description: 租户 ID，查询 Rejected 时必填
+        in: query
+        name: tenantID
+        type: string
+      - description: Owner ID，须同时提供 tenantID
+        in: query
+        name: ownerID
+        type: string
+      - default: Pending
+        description: Pending、Rejected 或 Pending,Rejected
+        in: query
+        name: status
+        type: string
+      - description: 操作类型
+        enum:
+        - Create
+        - Update
+        - Restore
+        - Retire
+        in: query
+        name: opType
+        type: string
+      - default: 0
+        description: 最短滞留秒数
+        in: query
+        maximum: 31536000
+        minimum: 0
+        name: minAgeSeconds
+        type: integer
+      - description: 上一页返回的 nextCursor
+        in: query
+        name: cursor
+        type: string
+      - default: 50
+        description: 每页数量
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            $ref: '#/definitions/memory.StalledMemoryOperationPage'
+        "400":
+          description: 参数无效
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "401":
+          description: 服务身份校验失败
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: 服务不在巡检白名单
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 巡检 Memory 操作回执
+      tags:
+      - Ops
+  /internal/v1/ops/save-blocked-sandboxes:
+    get:
+      parameters:
+      - description: 租户 ID
+        in: query
+        name: tenantID
+        type: string
+      - description: 项目 ID，须同时提供 tenantID
+        in: query
+        name: projectID
+        type: string
+      - description: Owner ID，须同时提供 tenantID
+        in: query
+        name: ownerID
+        type: string
+      - default: 0
+        description: 最短滞留秒数
+        in: query
+        maximum: 31536000
+        minimum: 0
+        name: minAgeSeconds
+        type: integer
+      - description: 上一页返回的 nextCursor
+        in: query
+        name: cursor
+        type: string
+      - default: 50
+        description: 每页数量
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            $ref: '#/definitions/sandboxcenter.SaveBlockedSandboxPage'
+        "400":
+          description: 参数无效
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "401":
+          description: 服务身份校验失败
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: 服务不在巡检白名单
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 巡检 SaveBlocked 沙箱
+      tags:
+      - Ops
   /internal/v1/worker/runs/{id}/skills/read:
     post:
       consumes:
@@ -3456,6 +3777,11 @@ paths:
       - description: 按 Agent 过滤
         in: query
         name: agentID
+        type: string
+      - description: Optional case-insensitive title substring filter (max 200 Unicode
+          characters)
+        in: query
+        name: query
         type: string
       produces:
       - application/json

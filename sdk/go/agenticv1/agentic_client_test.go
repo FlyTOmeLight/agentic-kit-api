@@ -190,9 +190,11 @@ func TestErrors(t *testing.T) {
 }
 
 func TestPaginationAndCancellation(t *testing.T) {
+	const keyword = " 报告 100%_+&\\ "
 	client := newClient(t, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if q.Get("after") != "a+b" || q.Get("agentID") != "agent & one" || q.Get("limit") != "3" {
+		if q.Get("after") != "a+b" || q.Get("agentID") != "agent & one" || q.Get("limit") != "3" ||
+			q.Get("query") != keyword {
 			t.Errorf("query=%v", q)
 		}
 		io.WriteString(w, `{"items":[]}`)
@@ -203,6 +205,7 @@ func TestPaginationAndCancellation(t *testing.T) {
 			ListSessionsOptions: sdk.ListSessionsOptions{
 				PageOptions: sdk.PageOptions{After: "a+b", Limit: 3},
 				AgentID:     "agent & one",
+				Query:       keyword,
 			},
 		},
 	); err != nil {

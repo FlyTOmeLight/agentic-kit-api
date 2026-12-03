@@ -840,6 +840,7 @@ func markRejected(tx *gorm.DB, proposal *table.MemoryProposal, op *memory.Operat
 	updates := map[string]any{
 		"status":       string(memory.OperationRejected),
 		"error_reason": reason,
+		"updated_at":   gorm.Expr("clock_timestamp()"),
 	}
 	if err := requireUpdated(tx.Model(&table.MemoryOperation{}).
 		Where("id = ? AND tenant_id = ? AND status = ?", op.ID, op.TenantID, string(memory.OperationPending)).

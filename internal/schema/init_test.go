@@ -53,6 +53,7 @@ func TestInitCreatesTargetSchemaAndIsRepeatable(t *testing.T) {
 			t.Fatalf("init %d: %v", i, err)
 		}
 	}
+	t.Run("ops partial indexes", func(t *testing.T) { verifyOpsIndexes(t, db) })
 	for _, model := range []any{
 		&table.Agent{}, &table.AgentVersion{}, &table.Session{}, &table.Run{},
 		&table.Goal{}, &table.Evaluation{}, &table.Step{}, &table.Event{}, &table.Message{},
@@ -187,5 +188,70 @@ func TestInitCreatesTargetSchemaAndIsRepeatable(t *testing.T) {
 		 VALUES ('bad_status','t','','o','s','bad_status_key','h','{}','Bogus',clock_timestamp(),1)`,
 	).Error; err == nil {
 		t.Fatal("run status constraint missing")
+	}
+}
+
+func verifyOpsIndexes(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	doc, err := os.ReadFile("../../docs/ops-inspection-upgrade.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizedDoc := strings.Join(strings.Fields(string(doc)), " ")
+	for _, tc := range []struct {
+		name, table, anchor, status, definition, ddl string
+	}{
+		{
+			name: "durable_run_blocked", table: "durable_run", anchor: "updated_at", status: "Blocked",
+			definition: "(updated_at, id)", ddl: table.RunBlockedIndex,
+		},
+		{
+			name: "sandbox_save_blocked", table: "sandbox", anchor: "COALESCE(stopped_at, created_at)", status: "SaveBlocked",
+			definition: "(COALESCE(stopped_at, created_at), id)", ddl: sandboxcenter.SandboxSaveBlockedIndex,
+		},
+		{
+			name: "memory_operation_pending", table: "memory_operation", anchor: "created_at", status: "Pending",
+			definition: "(created_at, id)", ddl: table.MemoryOperationPendingIndex,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			migration := strings.Replace(tc.ddl, "CREATE INDEX ", "CREATE INDEX CONCURRENTLY ", 1)
+			if !strings.Contains(normalizedDoc, strings.Join(strings.Fields(migration), " ")) {
+				t.Fatal("concurrent index upgrade differs from schema initialization")
+			}
+			var def string
+			var valid bool
+			err := db.Raw(`SELECT pg_get_indexdef(i.indexrelid), i.indisvalid
+				FROM pg_index i WHERE i.indexrelid = to_regclass(?) AND i.indrelid = to_regclass(?)`,
+				tc.name, tc.table).Row().Scan(&def, &valid)
+			if err != nil || !valid || !strings.Contains(def, tc.definition) ||
+				!strings.HasSuffix(def, " WHERE (status = '"+tc.status+"'::text)") {
+				t.Fatalf("definition = %q, valid=%t, err=%v", def, valid, err)
+			}
+			err = db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Exec("SET LOCAL enable_seqscan = off").Error; err != nil {
+					return err
+				}
+				var lines []string
+				explain := "EXPLAIN (COSTS OFF) SELECT id FROM " + tc.table + " WHERE status = '" + tc.status +
+					"' AND " + tc.anchor + " <= statement_timestamp() - (? * interval '1 second')" +
+					" AND (" + tc.anchor + ", id) > (statement_timestamp() - interval '1 day', ?)" +
+					" ORDER BY " + tc.anchor + " ASC, id ASC LIMIT 51"
+				if err := tx.Raw(explain, 60, "after-id").Scan(&lines).Error; err != nil {
+					return err
+				}
+				plan := strings.Join(lines, "\n")
+				if !strings.Contains(plan, "using "+tc.name) ||
+					!strings.Contains(plan, "Index Cond:") ||
+					!strings.Contains(plan, "statement_timestamp()") ||
+					!strings.Contains(plan, "ROW(") {
+					t.Errorf("expected age and cursor index conditions for %s:\n%s", tc.name, plan)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
