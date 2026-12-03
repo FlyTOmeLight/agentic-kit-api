@@ -35,7 +35,7 @@ func TestOutboxRetryAfterPublishAndRedisLoss(t *testing.T) {
 	if err = rdb.Eval(ctx, publishLua, []string{durable.StreamKey(r.ID)}, "1-0", string(data)).Err(); err != nil {
 		t.Fatal(err)
 	}
-	sent, err := publishOutbox(ctx, s, rdb)
+	sent, err := publishOutbox(ctx, s, rdb, DefaultMetrics())
 	if err != nil || !sent {
 		t.Fatal(err)
 	}

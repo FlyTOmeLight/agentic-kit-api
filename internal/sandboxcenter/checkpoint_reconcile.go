@@ -20,7 +20,7 @@ func checkpointDirectory(sandbox Sandbox) string {
 	return path.Join("saves", sandbox.ID, fmt.Sprint(sandbox.Generation), sandbox.CheckpointAttempt)
 }
 
-func (s *Service) reconcileCheckpoint(ctx context.Context, sandbox Sandbox) error {
+func (s *Service) reconcileCheckpoint(ctx context.Context, sandbox Sandbox, progress *saveProgress) error {
 	if sandbox.WorkspaceUID == "" {
 		return fmt.Errorf("%w: missing workspace identity for checkpoint", ErrConflict)
 	}
@@ -63,6 +63,7 @@ func (s *Service) reconcileCheckpoint(ctx context.Context, sandbox Sandbox) erro
 		return ErrNotReady
 	}
 	if verifier.Status.Phase == "Failed" {
+		progress.failedPodUID = verifier.Metadata.UID
 		logs, _ := s.provider.kubectl(ctx, nil, "logs", name)
 		return fmt.Errorf(
 			"%w: checkpoint verification failed: %s",
@@ -96,17 +97,25 @@ func (s *Service) reconcileCheckpoint(ctx context.Context, sandbox Sandbox) erro
 			return s.provider.createCheckpointPod(ctx, saverPodManifest(sandbox, s.checkpointConfig))
 		}
 		if message == "absent" || message == "incomplete" {
-			return s.retryCheckpoint(ctx, sandbox, saverUID, verifier.Metadata.UID)
+			if sandbox.CheckpointRetryCount >= maxCheckpointRetries {
+				progress.failedPodUID = verifier.Metadata.UID
+			}
+			err := s.retryCheckpoint(ctx, sandbox, saverUID, verifier.Metadata.UID)
+			progress.retried = err == nil
+			return err
 		}
 		if !strings.HasPrefix(message, "checkpoint: ") {
+			progress.failedPodUID = verifier.Metadata.UID
 			return fmt.Errorf("%w: saver attempt has no committed checkpoint (%s)", ErrConflict, message)
 		}
 		checkpoint := strings.TrimPrefix(message, "checkpoint: ")
 		if err := validateCheckpointID(checkpoint); err != nil {
+			progress.failedPodUID = verifier.Metadata.UID
 			return err
 		}
-		return s.store.confirmRequiredSave(ctx, sandbox.ID, sandbox.Generation, sandbox.Version, checkpoint)
+		return progress.confirm(ctx, s.store, sandbox, checkpoint)
 	}
+	progress.failedPodUID = verifier.Metadata.UID
 	return fmt.Errorf("%w: checkpoint verifier has no result", ErrConflict)
 }
 

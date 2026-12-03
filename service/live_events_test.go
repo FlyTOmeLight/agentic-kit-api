@@ -88,7 +88,7 @@ func TestLiveRunEventsPostgreSQLRedis(t *testing.T) {
 	publishOutboxEvents := func() {
 		t.Helper()
 		for {
-			sent, err := publishOutbox(ctx, store, cache)
+			sent, err := publishOutbox(ctx, store, cache, DefaultMetrics())
 			if err != nil {
 				t.Fatal(err)
 			}

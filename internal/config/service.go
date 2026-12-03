@@ -15,6 +15,7 @@ import (
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/browserproxy"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 )
 
 type Service struct {
@@ -32,6 +33,7 @@ type Service struct {
 	AgentArtifact ArtifactConfig
 	Tenant        TenantConfig
 	Pricing       execution.PricingCatalog
+	Telemetry     telemetry.Config
 }
 
 // Artifact configures the Memory archive adapter. An empty Endpoint disables
@@ -147,6 +149,9 @@ func validateAgentArtifact(cfg ArtifactConfig) error {
 
 // ValidateAPI checks the standalone HTTP and notification settings.
 func (cfg Service) ValidateAPI() error {
+	if err := cfg.Telemetry.Validate(); err != nil {
+		return err
+	}
 	if err := cfg.Pricing.Validate(); err != nil {
 		return err
 	}

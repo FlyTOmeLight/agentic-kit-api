@@ -19,7 +19,7 @@
 
 - agent / agent_version：可编辑草稿与不可变发布版本指针（已发布正文存于 `artifact-go`）。revision 检测并发编辑，发布在 Agent 行锁下递增版本号。
 - agent_session / agent_message：独立会话和消息记录；消息 seq 在会话行锁下递增。
-- durable_run：不可变执行配置、输入、Eino checkpoint、当前状态、等待交互（waiting_step / waiting_kind）、期限、执行者和 epoch。
+- durable_run：不可变执行配置、输入、Eino checkpoint、当前状态、等待交互（waiting_step / waiting_kind）、期限、执行者、epoch 与内部链路上下文 `trace_parent`（仅用于跨进程 W3C `traceparent` 串联，`json:"-"` 不对外暴露）。
 - durable_step：工具执行前的意图、输入摘要、重试策略、执行结果。操作编号是 runID:stepID，重试不改变。
 - durable_event：与状态同事务写入的事件，也是 Outbox。Redis 仅承载唤醒通知与可选的瞬态 token/thinking 增量，数据库是权威事件与最终正文来源。
 
@@ -115,7 +115,7 @@ child 恢复完成后可以唤醒 WaitingExternal 的父 Run，Goal 仍停在 Bl
 
 Relay 只领取每个任务最早的未发布事件：NOT EXISTS 排除前面仍有未发布事件的记录，FOR UPDATE OF e SKIP LOCKED 锁定当前事件并跳过其他发布者已领取的记录。行锁一直持有到 Redis 返回成功、published 标记提交；未提交的标记对其他发布者仍不可见，因此同一任务的后续事件不能越过。事务失败会回滚标记并释放锁，后续重新发布同一事件；Redis 已收到时由显式事件 ID 去重。
 
-不同任务可由多个 Relay 并行发布。每个 API 实例当前运行一个 Relay，多实例共享数据库进行协调；没有跨任务的全局发布锁。单个任务的首条待发布事件失败，会阻止该任务后续事件发布。Redis 调用在 Relay 中设有 3 秒 context 截止时间，同时受客户端网络超时约束，行锁和连接在事务结束时释放。尚未进行容量压测。
+不同任务可由多个 Relay 并行发布。每个 API 实例当前运行一个 Relay，多实例共享数据库进行协调；没有跨任务的全局发布锁。单个任务的首条待发布事件失败，会阻止该任务后续事件发布。Redis 调用在 Relay 中设有 3 秒 context 截止时间，同时受客户端网络超时约束，行锁和连接在事务结束时释放。`ClaimOutboxWithTrace` 通过 `LEFT JOIN durable_run` 仅投影 `trace_parent`（`FOR UPDATE OF e SKIP LOCKED` 仍只锁事件行，不锁 Run 行），用于串联 Outbox Span 且不写入事件 JSON 载荷；SSE 连接通过单连接 Span Link 关联 `durable_run.trace_parent`。尚未进行容量压测。
 
 Redis Stream 使用事件 seq 作为显式 ID。Lua 在插入前查询该 ID，处理“Redis 已成功、数据库发布标记尚未提交”时的重试。事件不依赖 Redis 8.6 的新幂等命令，测试使用 Redis 7.2。数据库回放覆盖 Redis 丢失或过期；重复消费方仍应按 runID:seq 去重。[Redis XADD 文档](https://redis.io/docs/latest/commands/xadd/)
 

@@ -502,7 +502,13 @@ func assertWorkspaceRestore(t *testing.T, browser bool) {
 		Updates(map[string]any{"status": envStatusReleased, "saved_checkpoint": checkpoint}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := store.confirmRequiredSave(ctx, sb.ID, blocked.Generation, blocked.Version, checkpoint); err != nil {
+	if _, _, err := store.confirmRequiredSave(
+		ctx,
+		sb.ID,
+		blocked.Generation,
+		blocked.Version,
+		checkpoint,
+	); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.ConfirmDestroyed(ctx, sb.ID); err != nil {

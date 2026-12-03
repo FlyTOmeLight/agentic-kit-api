@@ -220,7 +220,7 @@ func TestRequiredSaveRetentionE2E(t *testing.T) {
 			); err != nil {
 				t.Fatalf("reader cleanup: %s %v", out, err)
 			}
-			if err := store.confirmRequiredSave(
+			if _, _, err := store.confirmRequiredSave(
 				ctx,
 				blocked.ID,
 				blocked.Generation,
@@ -318,7 +318,7 @@ func TestRequiredSaveProvisioningRecoveryE2E(t *testing.T) {
 		t.Fatalf("unregistered provisioning identity not recovered: %+v %v", blocked, err)
 	}
 	t.Logf("recovered pre-activation pod=%s pvc=%s; stopped and retained", podUID, workspaceUID)
-	if err := store.confirmRequiredSave(
+	if _, _, err := store.confirmRequiredSave(
 		ctx,
 		blocked.ID,
 		blocked.Generation,

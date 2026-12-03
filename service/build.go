@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/FlyTOmeLight/server-go/app"
@@ -11,6 +12,7 @@ import (
 	"github.com/FlyTOmeLight/server-go/console"
 	frameworkdb "github.com/FlyTOmeLight/server-go/db"
 	"github.com/FlyTOmeLight/server-go/httpintegration"
+	_ "github.com/FlyTOmeLight/server-go/metrics"
 	"github.com/FlyTOmeLight/server-go/middleware"
 	core "github.com/FlyTOmeLight/server-go/pkg"
 	"github.com/FlyTOmeLight/server-go/swagger"
@@ -20,7 +22,10 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/client"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/config"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 )
+
+const apiServiceName = "agentic-kit-api"
 
 // Config describes the standalone application configuration.
 type Config = config.Service
@@ -42,6 +47,9 @@ func (m *tenantModule) Close(context.Context) error { return m.client.Close() }
 // shared connections through New instead.
 func Build(ctx context.Context, runtime *app.Runtime, cfg *Config) error {
 	if err := cfg.ValidateAPI(); err != nil {
+		return err
+	}
+	if err := runtime.Initialize(ctx, telemetry.NewModule(cfg.Telemetry, apiServiceName)); err != nil {
 		return err
 	}
 	tenant, err := client.NewTenant(cfg.Tenant.Endpoint, cfg.Tenant.ServiceAPIKey,
@@ -75,7 +83,9 @@ func Build(ctx context.Context, runtime *app.Runtime, cfg *Config) error {
 	}
 	runtime.Config.Subscribe(prepareHTTPConfig)
 	database := &frameworkdb.Module{Config: &cfg.DB}
-	cache := &notificationCache{config: &cfg.Redis}
+	redisConfig := cfg.Redis
+	redisConfig.ContextTimeoutEnabled = true // Honor the relay's deadline during Redis socket I/O.
+	cache := &notificationCache{config: &redisConfig}
 	if err := runtime.Initialize(ctx, database, cache); err != nil {
 		return err
 	}
@@ -123,6 +133,12 @@ func Build(ctx context.Context, runtime *app.Runtime, cfg *Config) error {
 	if archive != nil {
 		api.ownedArchive = archive
 	}
+	runtime.Config.Subscribe(func(_, next *conf.Config, keys []string) (func(), error) {
+		if !slices.Contains(keys, "httpserver") {
+			return nil, nil
+		}
+		return func() { api.setQueueMetricsEnabled(next.HTTPServer.MetricsEnable) }, nil
+	})
 	swagger.DocPrefix = "Agentic"
 	if err := runtime.AddService(api); err != nil {
 		return errors.Join(err, api.closeArchive())
@@ -174,6 +190,20 @@ func SetupHTTP(engine *core.Engine, cfg *conf.Config) error {
 			)
 		}
 	}
+	var settings struct{ Telemetry telemetry.Config }
+	if err := cfg.Unmarshal(&settings); err != nil {
+		return err
+	}
+	serviceName := settings.Telemetry.ServiceName
+	if serviceName == "" {
+		serviceName = apiServiceName
+	}
+	engine.Use(
+		middleware.Tracing(
+			serviceName,
+			middleware.WithSkipPaths("/ping", "/healthz", "/livez", "/readyz", "/metrics"),
+		),
+	)
 	switch cfg.RunMode {
 	case conf.RunModeDebug, conf.RunModeTest:
 		engine.Use(
@@ -196,7 +226,10 @@ func SetupHTTP(engine *core.Engine, cfg *conf.Config) error {
 }
 
 // Keep the public route contract when the framework rebuilds handlers on reload.
-func prepareHTTPConfig(_, next *conf.Config, _ []string) (func(), error) {
+func prepareHTTPConfig(_, next *conf.Config, keys []string) (func(), error) {
+	if slices.Contains(keys, "telemetry") {
+		return nil, errors.New("Telemetry changes require a restart")
+	}
 	if next.HTTPServer.APIBasePath != "" {
 		return nil, errors.New("HTTPServer.APIBasePath must remain empty for the public API")
 	}

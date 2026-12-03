@@ -114,7 +114,7 @@ func TestRequiredSaveBlocksReleaseAndExpiry(t *testing.T) {
 			if err := store.ConfirmDestroyed(ctx, sandbox.ID); !errors.Is(err, ErrSaveBlocked) {
 				t.Fatalf("destruction confirmation not blocked: %v", err)
 			}
-			if err := store.confirmRequiredSave(
+			if _, _, err := store.confirmRequiredSave(
 				ctx,
 				blocked.ID,
 				blocked.Generation,
@@ -145,7 +145,7 @@ func TestRequiredSaveBlocksReleaseAndExpiry(t *testing.T) {
 				{generation: stopped.Generation + 1, version: stopped.Version},
 				{generation: stopped.Generation, version: blocked.Version},
 			} {
-				if err := store.confirmRequiredSave(
+				if _, _, err := store.confirmRequiredSave(
 					ctx,
 					stopped.ID,
 					scope.generation,
@@ -158,7 +158,7 @@ func TestRequiredSaveBlocksReleaseAndExpiry(t *testing.T) {
 					t.Fatalf("stale save scope accepted: %v", err)
 				}
 			}
-			if err := store.confirmRequiredSave(
+			if _, _, err := store.confirmRequiredSave(
 				ctx,
 				stopped.ID,
 				stopped.Generation,
@@ -171,7 +171,7 @@ func TestRequiredSaveBlocksReleaseAndExpiry(t *testing.T) {
 				t.Fatalf("empty checkpoint accepted: %v", err)
 			}
 			for repeat := 0; repeat < 2; repeat++ {
-				if err := store.confirmRequiredSave(
+				if _, _, err := store.confirmRequiredSave(
 					ctx,
 					stopped.ID,
 					stopped.Generation,

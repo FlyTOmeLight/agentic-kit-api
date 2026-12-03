@@ -46,6 +46,34 @@ spec:
           env:
             - name: LISTEN_ADDR
               value: ":8080"
+            {{- if ne .Values.metrics.enabled nil }}
+            - name: METRICS_ENABLE
+              value: {{ .Values.metrics.enabled | quote }}
+            {{- end }}
+            {{- with .Values.metrics.adminListen }}
+            - name: ADMIN_LISTEN_ADDR
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if ne .Values.telemetry.enabled nil }}
+            - name: TELEMETRY_ENABLED
+              value: {{ .Values.telemetry.enabled | quote }}
+            {{- end }}
+            {{- with .Values.telemetry.serviceName }}
+            - name: TELEMETRY_SERVICE_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.telemetry.otlpEndpoint }}
+            - name: TELEMETRY_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if ne .Values.telemetry.insecure nil }}
+            - name: TELEMETRY_OTLP_INSECURE
+              value: {{ .Values.telemetry.insecure | quote }}
+            {{- end }}
+            {{- if ne .Values.telemetry.sampleRatio nil }}
+            - name: TELEMETRY_SAMPLE_RATIO
+              value: {{ .Values.telemetry.sampleRatio | quote }}
+            {{- end }}
             - name: ARTIFACT_ENDPOINT
               value: {{ .Values.artifact.endpoint | quote }}
             - name: ARTIFACT_STORE_ID

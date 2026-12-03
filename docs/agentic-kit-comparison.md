@@ -6,8 +6,8 @@
 
 | 仓库 | 分支 / 引用 | 提交 SHA | 提交时间 | 备注 |
 | --- | --- | --- | --- | --- |
-| `agentic-kit-api` | `main` | `v0.15.0` | `2026-12-03` | 已完成 P0-1..P0-4、P1-5（通用 Skill）、P1-6（Session Fork）、P1-7A（沙箱热复用）、P1-7B（受限浏览器工具集）与 P1-8（Memory 演进：`ProjectShared`、受控记忆提议、PostgreSQL 混合检索） |
-| `agentic-kit-worker` | `main` | `v0.9.0` | `2026-12-03` | 已完成 P0-1..P0-4、P1-5（`load_skill`）、P1-7A（会话级热复用）、P1-7B（显式工具集挂载、9 受限浏览器工具与单事务截图制品）与 P2-9（明确零消费模型重试、真实 HTTP 状态/429 正文守门、摘要单事务游标恢复与数据库时钟跨进程冷却） |
+| `agentic-kit-api` | `main` | `v0.16.0` | `2026-12-03` | 已完成 P0-1..P0-4、P1-5..P1-8 与 P2-10（`pkg/telemetry`、`durable_run.trace_parent`、API/Outbox/SSE 链路串联与队列/Outbox/LayerFS Prometheus 指标） |
+| `agentic-kit-worker` | `main` | `v0.10.0` | `2026-12-03` | 已完成 P0-1..P0-4、P1-5、P1-7A/7B、P2-9（明确零消费模型重试）与 P2-10（执行面全链路 OTel 串联、出站 `traceparent` 注入与 7 项 Worker Prometheus 指标） |
 | `~/Code/agentic-kit` | `origin/dev-v2.0.0` | `c9ecfe80` | `2026-11-23 18:13:44 +0800` | 最新主开发线（`skill update`） |
 | `~/Code/agentic-kit` | `origin/dev-2.0.0` | `18ab6c92` | `2026-11-23 07:16:03 +0000` | 同日分支，合入 `chrome-devtools-cli` 内置技能（与 `origin/dev-v2.0.0` 相差 1 vs 3 个提交） |
 
@@ -102,7 +102,7 @@
   3. **架构解耦干净且安全边界明确**：零垂直场景耦合，Forge 租户/项目权限、Memory 受众隔离、Callback HMAC 验签与 LayerFS 内容寻址校验边界清晰，Go SDK 纯净易复用。
 * **局限**：
   1. **产品层开箱能力较少**：不内置工作流图引擎、技能包市场、RAG 知识库接入、Playwright 浏览器工具与 IM 机器人渠道，业务方需在外部应用层自行组装。
-  2. **P2 运维护栏仍在补齐**：P0、P1 与 P2-9（明确零消费模型重试）已全部落地，当前剩余 P2-10（全链路 OTel 与队列指标）和 P2-11（异常滞留态运维巡检与会话筛选）；子 Run 的 Sandbox 写入当前按契约不回流父工作区，Artifact 视觉附件暂待接入签名 URL 直传。
+  2. **P2 运维护栏仍在补齐**：P0、P1 与 P2-9、P2-10（明确零消费模型重试、全链路 OTel 与队列/Worker/LayerFS 指标）已全部落地，当前仅剩余 P2-11（异常滞留态运维巡检与会话筛选）；子 Run 的 Sandbox 写入当前按契约不回流父工作区，Artifact 视觉附件暂待接入签名 URL 直传。
   3. **运行期外部依赖门槛较高**：完整运行依赖 `artifact-go` 与 `forge-tenant-api`，生产级跨节点沙箱保存恢复需配置 JuiceFS `ReadWriteMany` 存储类。
 
 ### `~/Code/agentic-kit`（`origin/dev-v2.0.0` / `origin/dev-2.0.0`）
@@ -136,7 +136,7 @@
 | **P1** | 7 | 沙箱会话级热复用（Idle TTL）与受限浏览器工具集 | API + Worker | `已完成` | **P1-7A 已完成**（API `v0.13.0` + Worker `v0.7.0`）：会话级 Idle TTL 热复用、两段式 `Idling`/`Idle`/`Rebinding` 状态机、按代际租约绑定、Guard `/idle` 换代协议、`Store.Defer` 工作区等待与 Fork/Goal/FileIndex 协同；**P1-7B 已完成**（API `v0.14.0` + Worker `v0.8.0`）：默认关闭全链路特性门控、受控出口代理（`SafeDialContext` 防 SSRF/DNS rebinding/重定向/WS 与两级可信出口透传）、Sandbox Center 按冻结 Spec 强授权与 `/browser` 协议、Guard UID `65533` 隔离与独立挂载点 `/workspace/.browser-screenshots` 可信截图、以及 Worker 显式工具集挂载、9 个受限浏览器工具与单事务 `FileArtifact` 落库 |
 | **P1** | 8 | Memory 演进：`ProjectShared`、受控记忆提议与混合检索 | API + SDK | `已完成` | API `v0.15.0` 落地 `ProjectShared` 项目共享记忆维护与召回（统一归属 `project:<id>`、成员级回执隔离、跨成员版本历史与 `IncludeProjectShared` 开关）、受控记忆提议工作流（5 个 `/v1/memory-proposals*` 接口、项目共享强制人工审批、单事务 `Applying`+Operation、服务端权威 `EvidenceRef` 校验与失败自动回退）及零扩展 PostgreSQL 原生 FTS + CJK/词法 RRF 混合检索（`RecallFilter.Mode=hybrid`、向后兼容 `exact` 默认、存量 `NULL` 向量兼容与幂等升级指南 [memory-evolution-upgrade.md](memory-evolution-upgrade.md)） |
 | **P2** | 9 | 明确零消费场景的模型限流/瞬时网络退避重试 | Worker | `已完成` | `agentic-kit-worker` 落地强类型零消费分类（HTTP `429`、写头前非超时 TCP `dial`/DNS 失败；`insufficient_quota` 与 DNS `NXDOMAIN` 直进 `Failed`）、`httptrace` 写字节/重定向/多次 RoundTrip 否决、真实 HTTP 状态与 64 KiB 429 原始正文守门（同时封堵 Eino 吞状态码导致的 500 假溢出与流内回退缺口）、主模型与摘要指数退避 + Equal Jitter + `Retry-After`（优先相对上游 `Date` 头）、数据库时钟 `ModelRetryNotBefore` 跨进程冷却、摘要单事务 `SummaryProgress` 游标与 `[ModelRetry]` 总开关；API 零代码改动 |
-| **P2** | 10 | 跨 API-DB-Worker 全链路 OpenTelemetry 与队列指标 | API + Worker | `待实施` | 透传 `traceparent`，暴露队列深度、租约续期与 Outbox 滞后 Prometheus 指标 |
+| **P2** | 10 | 跨 API-DB-Worker 全链路 OpenTelemetry 与队列指标 | API + Worker | `已完成` | 双仓落地共享 `pkg/telemetry`（仅注册 `TraceContext` 防公网 `baggage` 穿透、专用 `TELEMETRY_*` 环境变量、禁用态零侵入）、`durable_run.trace_parent`（`json:"-"` 不外泄，覆盖 `Submit`/`SpawnChild`/`QueueGoalIteration`/`ClaimOutboxWithTrace`/SSE Link 与 Worker 执行/模型/摘要/工具/Goal/出站 HTTP 全链路，OTLP 错误全脱敏）及低基数 Prometheus 指标（API 队列深度/Outbox 积压与发布/LayerFS 保存耗时 + Worker Claim/Renew/并发/Run 结果/零消费重试）与存量库迁移指南 [observability-upgrade.md](observability-upgrade.md) |
 | **P2** | 11 | 异常滞留态（`Blocked` / `SaveBlocked` / `Pending`）巡检与会话检索 | API | `待实施` | 补齐内部运维只读巡检列表与会话基础筛选接口 |
 
 ### 各项落地方向
@@ -153,7 +153,7 @@
   8. **Memory 体系演进（`P1-8`，已完成）**：已在 [pkg/memory](../pkg/memory/)、[internal/app/memory](../internal/app/memory/)、[internal/table](../internal/table/) 与 [Go SDK](../sdk/go/agenticv1/agentic_client_memory_proposal.go) 落地三阶段演进：其一，补齐基于 Forge 读写权限的 `ProjectShared` 共享记忆维护、跨成员版本历史与 `RecallTx` 召回（统一条目归属 `project:<id>` 与真实调用者回执隔离、`IncludeProjectShared` 默认开启开关与幂等请求哈希绑定）；其二，新增受控候选记忆提议（Memory Proposal）与 5 个 `/v1/memory-proposals*` 接口（`ProjectShared` 强制人工审批、个人可选 `AutoApply`、每项目 200 条待审上限、服务端权威 `EvidenceRef` 校验、`memory_proposal → memory_operation → memory_entry` 全局锁序及撤权/离线恢复闭环）；其三，在零外部扩展前提下基于 PostgreSQL 原生 `tsvector` + GIN 索引与 Go 词法/CJK 二元组 RRF 融合落地 `RecallFilter.Mode=hybrid` 混合召回（默认 `exact` 完全向后兼容，存量 `NULL` 向量仍可召回），并提供幂等存量库升级指南 [memory-evolution-upgrade.md](memory-evolution-upgrade.md)。
 * **P2（规模化生产运维护栏）**
   9. **明确零消费模型重试（`P2-9`，已完成）**：在 `agentic-kit-worker` 落地默认开启且可经 `[ModelRetry].Enabled = false` 退回纯 fail-closed 的明确零消费重试闭环。保持 HTTP 200 后流中断、5xx、连接重置、超时、重定向/重放与带消费迹象的 429 正文全部 fail-closed `Blocked` 不变；针对明确未计费的 HTTP `429` 与写头前非超时 TCP `dial`/DNS 失败，按 PostgreSQL `clock_timestamp()` 持久化清除在途标记与冷却截止时间后执行指数退避 + Equal Jitter（遵守 `Retry-After-Ms`/`Retry-After`）并在重发前复查预算与重写 marker；耗尽或冷却超 `MaxDelay` 时交 `Store.Retry` 入队（不触发摘要熔断，多块摘要单事务保存 `SummaryProgress` 防止已计费块重跑）。
-  10. **全链路 OTel 与队列指标（`P2-10`）**：在 `durable_run` 透传 W3C `traceparent` 串联 API、PostgreSQL 队列、Worker 与 SSE，并暴露待领取队列深度、Claim 耗时、租约续期失败数、Outbox 积压及 LayerFS 保存耗时等 Prometheus 指标。
+  10. **全链路 OTel 与队列指标（`P2-10`，已完成）**：新增共享 `pkg/telemetry` 并在 `durable_run` 增加 `trace_parent` 列（`json:"-"` 不暴露至公开 HTTP/SSE/Redis 契约，存量库迁移见 [observability-upgrade.md](observability-upgrade.md)），打通 API HTTP → `durable.submit` → PostgreSQL 队列（含 `SpawnChild` / `QueueGoalIteration` 继承）→ Worker（`worker.run.execute` / `model` / `summary` / `tool` / `goal.advance` / `evaluation.recover` 与出站仅注 `traceparent`、OTLP 错误分类脱敏）→ Outbox Relay（`ClaimOutboxWithTrace` 不锁 `durable_run`）→ SSE（单连接 `run.sse.stream` + Span Link）；同时接入 `server-go/metrics`（默认 `MetricsEnable=false`，支持 `AdminListen` 隔离），暴露 API 侧队列深度（单快照原子 Collector）、Outbox 积压/滞后与发布耗时、LayerFS 保存耗时与结果，以及 Worker 侧 Claim、租约续期、在途并发、Run 结局耗时与零消费重试等低基数 Prometheus 指标。
   11. **异常滞留态运维巡检与会话筛选（`P2-11`）**：补齐针对 `Blocked` Run、`SaveBlocked` 沙箱及长期 `Pending`/`Rejected` Memory 操作回执的内部只读巡检接口（填补 [布局与依赖约束](layout.md#共享持久化边界) 记录的运维空白），并为 `/v1/sessions` 增加基础关键词筛选。
 
 ### 明确不纳入补齐清单的项（保留在外部场景层）
@@ -193,6 +193,7 @@
 
 ### 历史对比记录
 
+* **2026-12-03 P2-10（跨 API-DB-Worker 全链路 OTel 与队列指标）落地**：双仓完成共享 `pkg/telemetry`（仅 `TraceContext` 传播、专用 `TELEMETRY_*` 变量、默认关闭零副作用）、`durable_run.trace_parent` 跨进程透传与脱敏 Span 串联（API/Submit/Child/Goal/Outbox/SSE/Worker/出站 HTTP），以及 API（队列深度原子快照、Outbox 积压与发布、LayerFS 保存耗时）与 Worker（Claim、租约续期、在途并发、Run 结局、零消费重试）全套低基数 Prometheus 指标，并补充存量库迁移与指标口径指南 [observability-upgrade.md](observability-upgrade.md)。下一项进入 P2 收官项 P2-11（异常滞留态运维巡检与会话筛选）。
 * **2026-12-03 P2-9（明确零消费模型重试）落地**：`agentic-kit-worker` 完成主模型（流式/非流式）与摘要模型的明确零消费分类与指数退避重试，保留响应中断、5xx、超时、重定向/多轮传输与含消费迹象 429 正文的 fail-closed `Blocked` 保护，补充真实 HTTP 状态守门（同步修补 Eino 丢状态码导致 500/畸形响应误判溢出的缺口）、数据库时钟跨进程冷却、多块摘要 `RecordUsageWithCost` 同事务游标及 `[ModelRetry]` 配置与进程强杀回归；`agentic-kit-api` 零代码改动，仅同步设计、经验与对比文档。下一项推进 P2-10（全链路 OTel 与队列指标）。
 * **2026-12-03 P1-8（Memory 演进）全部落地，P0/P1 里程碑收官**：基于 `agentic-kit-api`（`v0.15.0`，Chart `0.12.0`；`agentic-kit-worker` 零改动），完成 `ProjectShared` 共享记忆隔离与召回、受控记忆提议（Memory Proposal）审批与服务端证据校验闭环，以及零外部扩展的 PostgreSQL 原生 FTS + CJK/词法 RRF 混合检索，并补充存量库幂等升级文档 [memory-evolution-upgrade.md](memory-evolution-upgrade.md)。至此 P0 与 P1 共 8 项核心能力全部完成，下一阶段进入 P2（P2-9..P2-11 生产运维护栏）。
 * **2026-12-01 P1-5..P1-7（通用 Skill、Session Fork、沙箱热复用与受限浏览器）全部落地**：基于 `agentic-kit-api`（`v0.14.0`）与 `agentic-kit-worker`（`v0.8.0`），相继完成 P1-5（通用 Skill 按需挂载）、P1-6（Session Fork 与工作区检查点联动分叉）、P1-7A（会话级 Idle TTL 沙箱热复用）与 P1-7B（受限浏览器工具集：默认关闭门控、受控出口代理、Center 强授权、Guard UID `65533` 隔离与独立挂载点截图发布、Worker 显式工具集挂载及 9 个受限浏览器工具与单事务制品落库）。下一阶段进入 P1-8（Memory 演进）。

@@ -110,13 +110,13 @@ func TestOutboxLockedHeadDoesNotBlockOtherRun(t *testing.T) {
 			}
 
 			publishCtx, stop := context.WithTimeout(ctx, 2*time.Second)
-			sent, err := publishOutbox(publishCtx, s, rdb)
+			sent, err := publishOutbox(publishCtx, s, rdb, DefaultMetrics())
 			stop()
 			if err != nil || !sent {
 				t.Fatalf("B1 blocked by A1: sent=%t err=%v", sent, err)
 			}
 			checkStream(t, ctx, rdb, b.ID, 1)
-			sent, err = publishOutbox(ctx, s, rdb)
+			sent, err = publishOutbox(ctx, s, rdb, DefaultMetrics())
 			if err != nil || sent {
 				t.Fatalf("A2 bypassed uncommitted A1: sent=%t err=%v", sent, err)
 			}
@@ -132,13 +132,13 @@ func TestOutboxLockedHeadDoesNotBlockOtherRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i := 0; i < remaining; i++ {
-				sent, err = publishOutbox(ctx, s, rdb)
+				sent, err = publishOutbox(ctx, s, rdb, DefaultMetrics())
 				if err != nil || !sent {
 					t.Fatalf("resume publication: sent=%t err=%v", sent, err)
 				}
 			}
 			checkStream(t, ctx, rdb, a.ID, 2)
-			sent, err = publishOutbox(ctx, s, rdb)
+			sent, err = publishOutbox(ctx, s, rdb, DefaultMetrics())
 			if err != nil || sent {
 				t.Fatalf("unexpected pending event: sent=%t err=%v", sent, err)
 			}
@@ -171,7 +171,7 @@ func TestConcurrentOutboxPublishersPreservePerRunOrder(t *testing.T) {
 			defer wg.Done()
 			<-start
 			for {
-				sent, err := publishOutbox(ctx, s, rdb)
+				sent, err := publishOutbox(ctx, s, rdb, DefaultMetrics())
 				if err != nil {
 					failures <- err
 					return

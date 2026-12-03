@@ -15,9 +15,13 @@ import (
 	frameworkredis "github.com/FlyTOmeLight/server-go/redis"
 	"github.com/FlyTOmeLight/server-go/stream"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/app/apperror"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 	sdk "github.com/FlyTOmeLight/agentic-kit-api/sdk/go/agenticv1"
 )
 
@@ -75,6 +79,23 @@ func (h *Controller) events(c *core.Context) {
 		serrors.Abort(c, http.StatusBadRequest, "InvalidCursor", "cursor is ahead of run")
 		return
 	}
+	var options []trace.SpanStartOption
+	if link, ok := telemetry.LinkFromTraceParent(run.TraceParent); ok {
+		options = append(options, trace.WithLinks(link))
+	}
+	ctx, span := otel.Tracer("github.com/FlyTOmeLight/agentic-kit-api/internal/app/run").
+		Start(ctx, "run.sse.stream", options...)
+	lastStatus := run.Status
+	var eventsSent, liveDeltasSent int64
+	defer func() {
+		span.SetAttributes(
+			attribute.String("run.id", id),
+			attribute.Int64("events.sent", eventsSent),
+			attribute.Int64("live_deltas.sent", liveDeltasSent),
+			attribute.String("run.status", string(lastStatus)),
+		)
+		span.End()
+	}()
 	liveEnabled := req.Live == nil || *req.Live
 	var filter *liveDeltaFilter
 	if liveEnabled && h.redis != nil && !eventReplayOnly(run.Status) {
@@ -112,15 +133,20 @@ func (h *Controller) events(c *core.Context) {
 					return false, err
 				}
 				after = event.Seq
+				eventsSent++
 				lastWrite = time.Now()
 			}
 			if len(events) == 200 {
 				continue
 			}
 			if !eventReplayOnly(run.Status) {
-				run, err = h.service.Get(ctx, owner, id)
+				current, err := h.service.Get(ctx, owner, id)
 				if err != nil {
 					return false, err
+				}
+				if current != nil {
+					run = current
+					lastStatus = current.Status
 				}
 			}
 			if after >= run.EventSeq {
@@ -147,6 +173,7 @@ func (h *Controller) events(c *core.Context) {
 			if err = eventStream.Send(delta.Kind, delta); err != nil {
 				return err
 			}
+			liveDeltasSent++
 			lastWrite = time.Now()
 		}
 		return nil

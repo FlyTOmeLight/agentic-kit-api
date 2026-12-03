@@ -97,6 +97,53 @@ func TestShippedConfigLoadsCheckpointPVC(t *testing.T) {
 	}
 }
 
+func TestShippedConfigTelemetry(t *testing.T) {
+	clearEnv(t, "TELEMETRY_ENABLED", "TELEMETRY_SERVICE_NAME", "TELEMETRY_OTLP_ENDPOINT",
+		"TELEMETRY_OTLP_INSECURE", "TELEMETRY_SAMPLE_RATIO", "METRICS_ENABLE", "ADMIN_LISTEN_ADDR")
+	path := filepath.Join("..", "..", "conf", "server", "config.toml")
+	cfg, err := Load(path)
+	if err != nil || cfg.Telemetry.Enabled || cfg.HTTPServer.MetricsEnable ||
+		cfg.Telemetry.SampleRatio == nil || *cfg.Telemetry.SampleRatio != 1 {
+		t.Fatalf("observability defaults: %+v %v", cfg.Telemetry, err)
+	}
+	t.Setenv("TELEMETRY_ENABLED", "true")
+	t.Setenv("TELEMETRY_SERVICE_NAME", "api-test")
+	t.Setenv("TELEMETRY_OTLP_ENDPOINT", "http://collector:4318")
+	t.Setenv("TELEMETRY_OTLP_INSECURE", "true")
+	t.Setenv("TELEMETRY_SAMPLE_RATIO", "0")
+	t.Setenv("METRICS_ENABLE", "true")
+	t.Setenv("ADMIN_LISTEN_ADDR", "127.0.0.1:9090")
+	t.Setenv("TENANT_ENDPOINT", "https://tenant.example.test")
+	t.Setenv("TENANT_SERVICE_API_KEY", "test-service-key-at-least-32-characters")
+	cfg, err = Load(path)
+	if err != nil || !cfg.Telemetry.Enabled || cfg.Telemetry.ServiceName != "api-test" ||
+		cfg.Telemetry.OTLPEndpoint != "http://collector:4318" || !cfg.Telemetry.Insecure ||
+		cfg.Telemetry.SampleRatio == nil || *cfg.Telemetry.SampleRatio != 0 || !cfg.HTTPServer.MetricsEnable ||
+		cfg.HTTPServer.AdminListen != "127.0.0.1:9090" {
+		t.Fatalf("observability overrides: %+v, %v", cfg.Telemetry, err)
+	}
+	if err := cfg.ValidateAPI(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Telemetry.OTLPEndpoint = "https://collector:4318"
+	if err := cfg.ValidateAPI(); err == nil {
+		t.Fatal("accepted insecure HTTPS exporter")
+	}
+	t.Setenv("TELEMETRY_ENABLED", "false")
+	t.Setenv("TELEMETRY_OTLP_ENDPOINT", "https://collector:4318")
+	t.Setenv("OTEL_TRACES_SAMPLER_ARG", "always_on")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Telemetry.Enabled || !cfg.Telemetry.Insecure || cfg.Telemetry.OTLPEndpoint != "https://collector:4318" {
+		t.Fatalf("did not decode the disabled configuration: %+v", cfg.Telemetry)
+	}
+	if err := cfg.ValidateAPI(); err != nil {
+		t.Fatalf("disabled tracing blocked API validation: %v", err)
+	}
+}
+
 func TestSandboxCheckpointStorageConfig(t *testing.T) {
 	clearEnv(t,
 		"SANDBOX_K8S_CONTEXT",

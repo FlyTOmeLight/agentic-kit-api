@@ -223,11 +223,13 @@ func (s *Store) confirmRequiredSave(
 	sandboxID string,
 	generation, version int64,
 	checkpoint string,
-) error {
+) (bool, time.Duration, error) {
 	if strings.TrimSpace(checkpoint) == "" {
-		return ErrInvalidInput
+		return false, 0, ErrInvalidInput
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var transitioned bool
+	var seconds float64
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var sandbox Sandbox
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ?", sandboxID).
@@ -247,11 +249,21 @@ func (s *Store) confirmRequiredSave(
 			sandbox.WorkspaceUID == "" {
 			return ErrConflict
 		}
-		return tx.Model(&Sandbox{}).Where("id = ?", sandbox.ID).Updates(map[string]any{
-			"saved_checkpoint": checkpoint,
-			"status":           SandboxStatusReleasing,
-			"updated_at":       gorm.Expr("clock_timestamp()"),
-			"version":          gorm.Expr("version + 1"),
-		}).Error
+		result := tx.Raw(`UPDATE sandbox
+			SET saved_checkpoint = ?, status = ?, updated_at = clock_timestamp(), version = version + 1
+			WHERE id = ? RETURNING GREATEST(0, EXTRACT(EPOCH FROM (clock_timestamp() - stopped_at)))`,
+			checkpoint, SandboxStatusReleasing, sandbox.ID).Scan(&seconds)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrConflict
+		}
+		transitioned = true
+		return nil
 	})
+	if err != nil {
+		return false, 0, err
+	}
+	return transitioned, time.Duration(seconds * float64(time.Second)), nil
 }

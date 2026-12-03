@@ -45,6 +45,7 @@ type Run struct {
 	SessionID               string                    `gorm:"type:text;not null;uniqueIndex:durable_session_active,priority:2"`
 	RequestKey              string                    `gorm:"type:text;not null;uniqueIndex:durable_run_owner_id_request_key_key,priority:3"`
 	RequestHash             string                    `gorm:"type:text;not null"`
+	TraceParent             string                    `gorm:"type:text;not null;default:''"`
 	Spec                    ExecutionSnapshot         `gorm:"serializer:json;type:jsonb;not null"`
 	ContextSnapshot         ContextSnapshot           `gorm:"type:text;not null;default:'{}'"`
 	State                   json.RawMessage           `gorm:"serializer:json;type:jsonb;not null;default:'{}'"`

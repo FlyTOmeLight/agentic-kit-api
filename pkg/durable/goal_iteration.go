@@ -14,6 +14,7 @@ import (
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/memory"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 )
 
 func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
@@ -186,11 +187,16 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 		return nil, err
 	}
 	id := NewID()
+	traceParent := previous.TraceParent
+	if traceParent == "" {
+		traceParent = telemetry.ExtractTraceParent(ctx)
+	}
 	if err = tx.Model(&table.Run{}).Create(map[string]any{
 		"id": id, "owner_id": goal.OwnerID, "session_id": goal.SessionID,
 		"tenant_id": goal.TenantID, "project_id": goal.ProjectID,
 		"request_key":  "goal-iteration:" + goal.ID + ":" + previous.ID,
 		"request_hash": Hash(data), "spec": string(data), "status": Queued,
+		"trace_parent":     traceParent,
 		"context_snapshot": string(snapshotData),
 		"deadline":         deadline, "max_attempts": previous.MaxAttempts, "goal_id": goal.ID,
 	}).Error; err != nil {

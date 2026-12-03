@@ -179,7 +179,7 @@ func TestConfirmRequiredSaveAcceptsLayerfsCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkpoint := fmt.Sprintf("sha256:%064x:%064x", 1, 2)
-	if err := store.confirmRequiredSave(
+	if _, _, err := store.confirmRequiredSave(
 		ctx,
 		stopped.ID,
 		stopped.Generation,

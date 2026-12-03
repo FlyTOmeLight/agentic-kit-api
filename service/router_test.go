@@ -130,7 +130,7 @@ func newRouterWithAuthentication(
 		store, redisClient, newArtifactClient(t, artifactServer),
 		nil, nil, nil, callbackCfg, authentication, execution.PricingCatalog{},
 	)
-	h, err := host.NewHTTPHost(manager, log, nil, testRoutes{register: func(g *gin.RouterGroup) {
+	h, err := host.NewHTTPHost(manager, log, SetupHTTP, testRoutes{register: func(g *gin.RouterGroup) {
 		routes.register(g)
 		if extra != nil {
 			extra(g)

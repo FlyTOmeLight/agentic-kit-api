@@ -63,6 +63,13 @@ func TestAPIFrameworkLifecycle(t *testing.T) {
 	t.Setenv("LISTEN_ADDR", "127.0.0.1:0")
 	t.Setenv("GIN_MODE", "test")
 	t.Setenv("SERVER_CONFIG_PATH", "../conf/server/config.toml")
+	// Disabled tracing must allow existing exporter and sampler settings in the environment.
+	t.Setenv("TELEMETRY_ENABLED", "false")
+	t.Setenv("TELEMETRY_SAMPLE_RATIO", "1.0")
+	t.Setenv("TELEMETRY_OTLP_ENDPOINT", "https://collector:4318")
+	t.Setenv("TELEMETRY_OTLP_INSECURE", "true")
+	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "not-a-bool")
+	t.Setenv("OTEL_TRACES_SAMPLER_ARG", "always_on")
 	artifactServer, _ := newFakeArtifact(t)
 	t.Setenv("AGENT_ARTIFACT_ENDPOINT", artifactServer.URL)
 	token := "framework-lifecycle-test-token-32chars"

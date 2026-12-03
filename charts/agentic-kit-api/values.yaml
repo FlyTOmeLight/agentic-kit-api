@@ -4,6 +4,17 @@ image:
   pullPolicy: IfNotPresent
 existingSecret: ""
 replicas: 1
+# Optional overrides of envFrom. Use an admin listener to keep metrics off the API Service.
+metrics:
+  enabled: null
+  adminListen: ""
+telemetry:
+  enabled: null
+  serviceName: ""
+  otlpEndpoint: ""
+  insecure: null
+  # Overrides TELEMETRY_SAMPLE_RATIO. The packaged TOML defaults to 1.0.
+  sampleRatio: null
 database:
   image: postgres:17.6-alpine
   existingSecret: ""

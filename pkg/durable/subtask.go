@@ -16,6 +16,7 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/memory"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 )
 
 const childExternalRefPrefix = "child:"
@@ -137,6 +138,10 @@ func (s *Store) spawnChild(
 		if err = tx.Create(&session).Error; err != nil {
 			return recordError(err)
 		}
+		traceParent := telemetry.ExtractTraceParent(ctx)
+		if traceParent == "" {
+			traceParent = parent.TraceParent
+		}
 		row := table.Run{
 			ID:              NewID(),
 			TenantID:        session.TenantID,
@@ -145,6 +150,7 @@ func (s *Store) spawnChild(
 			SessionID:       session.ID,
 			RequestKey:      parent.ID + ":" + req.StepID,
 			RequestHash:     Hash([]byte(spec.Query)),
+			TraceParent:     traceParent,
 			Spec:            table.ExecutionSnapshot(spec),
 			ContextSnapshot: table.ContextSnapshot(snapshot),
 			Status:          Queued,

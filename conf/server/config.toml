@@ -8,6 +8,15 @@ ReadTimeout = 10000
 # Non-SSE requests use WriteTimeout; SSE clears the server write deadline via stream.NewSSE.
 WriteTimeout = 60000
 IdleTimeout = 60000
+AdminListen = "${env:ADMIN_LISTEN_ADDR:}"
+MetricsEnable = "${env:METRICS_ENABLE:false}"
+
+[Telemetry]
+Enabled = "${env:TELEMETRY_ENABLED:false}"
+ServiceName = "${env:TELEMETRY_SERVICE_NAME:agentic-kit-api}"
+OTLPEndpoint = "${env:TELEMETRY_OTLP_ENDPOINT:}"
+Insecure = "${env:TELEMETRY_OTLP_INSECURE:false}"
+SampleRatio = "${env:TELEMETRY_SAMPLE_RATIO:1.0}"
 
 [DB]
 Driver = "PostgreSQL"

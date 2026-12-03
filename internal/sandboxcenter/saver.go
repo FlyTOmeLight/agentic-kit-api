@@ -58,6 +58,10 @@ func checkpointVolume(cfg CheckpointConfig, hostPathType string) map[string]any 
 // idempotent: a checkpoint already confirmed for this generation is reused,
 // and a stale saver pod from a previous pass is adopted.
 func (s *Service) Save(ctx context.Context, sandbox Sandbox) error {
+	return s.save(ctx, sandbox, DefaultSaveMetrics())
+}
+
+func (s *Service) save(ctx context.Context, sandbox Sandbox, metrics *SaveMetrics) error {
 	if sandbox.Status != SandboxStatusSaveBlocked || !sandbox.RequiredSave {
 		return ErrConflict
 	}
@@ -67,7 +71,11 @@ func (s *Service) Save(ctx context.Context, sandbox Sandbox) error {
 	if sandbox.StoppedAt == nil {
 		return ErrNotReady
 	}
-	var podUID string
+	mode := "hostpath"
+	if s.checkpointConfig.StorePVC != "" {
+		mode = "pvc"
+	}
+	var progress saveProgress
 	err := s.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var acquired bool
 		if err := tx.Raw("SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))",
@@ -96,8 +104,9 @@ func (s *Service) Save(ctx context.Context, sandbox Sandbox) error {
 		}
 		saver := *s
 		saver.store = store
-		return saver.saveCheckpoint(ctx, *current, &podUID)
+		return saver.saveCheckpoint(ctx, *current, &progress)
 	})
+	metrics.observe(mode, sandbox.ID, progress, err == nil)
 	if err != nil {
 		return err
 	}
@@ -111,19 +120,19 @@ func (s *Service) Save(ctx context.Context, sandbox Sandbox) error {
 		}
 		return s.completeSave(ctx, *current)
 	}
-	if podUID != "" {
-		return s.provider.destroyObject(ctx, "pods", saverPodPrefix+sandbox.ID, podUID)
+	if progress.podUID != "" {
+		return s.provider.destroyObject(ctx, "pods", saverPodPrefix+sandbox.ID, progress.podUID)
 	}
 	return s.completeSave(ctx, sandbox)
 }
 
-func (s *Service) saveCheckpoint(ctx context.Context, sandbox Sandbox, savedPodUID *string) error {
+func (s *Service) saveCheckpoint(ctx context.Context, sandbox Sandbox, progress *saveProgress) error {
 	cfg := s.checkpointConfig
 	if err := cfg.valid(); err != nil {
 		return err
 	}
 	if cfg.StorePVC != "" {
-		return s.reconcileCheckpoint(ctx, sandbox)
+		return s.reconcileCheckpoint(ctx, sandbox, progress)
 	}
 	if sandbox.CheckpointAttempt != "" {
 		return fmt.Errorf("%w: registered checkpoint requires its PVC store", ErrConflict)
@@ -185,6 +194,7 @@ func (s *Service) saveCheckpoint(ctx context.Context, sandbox Sandbox, savedPodU
 	switch phase {
 	case "Succeeded":
 	case "Failed":
+		progress.failedPodUID = podUID
 		logs, _ := s.provider.kubectl(ctx, nil, "logs", name)
 		return fmt.Errorf("%w: saver pod %s failed: %s", ErrConflict, name, strings.TrimSpace(string(logs)))
 	default:
@@ -203,13 +213,15 @@ func (s *Service) saveCheckpoint(ctx context.Context, sandbox Sandbox, savedPodU
 		}
 	}
 	if checkpoint == "" {
+		progress.failedPodUID = podUID
 		return fmt.Errorf("%w: saver pod %s produced no checkpoint line", ErrNotReady, name)
 	}
 	if err := validateCheckpointID(checkpoint); err != nil {
+		progress.failedPodUID = podUID
 		return err
 	}
-	*savedPodUID = podUID
-	return s.store.confirmRequiredSave(ctx, sandbox.ID, sandbox.Generation, sandbox.Version, checkpoint)
+	progress.podUID = podUID
+	return progress.confirm(ctx, s.store, sandbox, checkpoint)
 }
 
 // completeSave deletes the saver pod once the checkpoint is durably recorded.

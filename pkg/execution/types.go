@@ -168,6 +168,7 @@ type Run struct {
 	ID                      string          `json:"id"`
 	OwnerID                 string          `json:"ownerID"`
 	SessionID               string          `json:"sessionID"`
+	TraceParent             string          `json:"-"`
 	Spec                    Spec            `json:"-"`
 	ContextSnapshot         ContextSnapshot `json:"-"`
 	State                   json.RawMessage `json:"-"`

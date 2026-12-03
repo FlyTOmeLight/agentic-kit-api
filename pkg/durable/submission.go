@@ -7,12 +7,17 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 )
 
 // PrepareSubmission compiles a run snapshot inside the caller transaction.
@@ -45,6 +50,16 @@ func validateSubmitCommand(cmd execution.SubmitCommand) error {
 
 // Submit accepts a run inside the borrowed transaction.
 func (tx *Tx) Submit(
+	ctx context.Context,
+	cmd execution.SubmitCommand,
+	prepare PrepareSubmission,
+) (result execution.Submission, err error) {
+	ctx, span := startSubmitSpan(ctx)
+	defer func() { endSubmitSpan(span, result.Run, err) }()
+	return tx.submit(ctx, cmd, prepare)
+}
+
+func (tx *Tx) submit(
 	ctx context.Context,
 	cmd execution.SubmitCommand,
 	prepare PrepareSubmission,
@@ -172,6 +187,7 @@ func (tx *Tx) Submit(
 			"session_id":       sessionID,
 			"request_key":      cmd.RequestKey,
 			"request_hash":     cmd.RequestHash,
+			"trace_parent":     telemetry.ExtractTraceParent(ctx),
 			"spec":             string(data),
 			"context_snapshot": string(snapshotData),
 			"status":           Queued,
@@ -317,15 +333,34 @@ func (s *Store) accept(
 	ctx context.Context,
 	cmd execution.SubmitCommand,
 	prepare PrepareSubmission,
-) (*Run, bool, error) {
+) (_ *Run, _ bool, err error) {
+	ctx, span := startSubmitSpan(ctx)
 	var result execution.Submission
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	defer func() { endSubmitSpan(span, result.Run, err) }()
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var submitErr error
-		result, submitErr = BindTransaction(tx).Submit(ctx, cmd, prepare)
+		result, submitErr = BindTransaction(tx).submit(ctx, cmd, prepare)
 		return submitErr
 	})
 	if err != nil {
 		return nil, false, err
 	}
 	return result.Run, result.Created, nil
+}
+
+func startSubmitSpan(ctx context.Context) (context.Context, trace.Span) {
+	return otel.Tracer("github.com/FlyTOmeLight/agentic-kit-api/pkg/durable").Start(
+		ctx, "durable.submit", trace.WithSpanKind(trace.SpanKindProducer),
+	)
+}
+
+func endSubmitSpan(span trace.Span, run *Run, err error) {
+	if run != nil {
+		span.SetAttributes(attribute.String("run.id", run.ID), attribute.String("session.id", run.SessionID))
+	}
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "submission failed")
+	}
+	span.End()
 }

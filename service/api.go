@@ -33,17 +33,24 @@ type Authentication struct {
 }
 
 type API struct {
-	routes          *routes
-	log             *logger.Logger
-	stopped         bool
-	store           *durable.Store
-	redis           frameworkredis.Redis
-	reconciler      *sandboxcenter.Reconciler
-	cancel          context.CancelFunc
-	done            chan struct{}
-	ownedArchive    io.Closer
-	archiveClose    sync.Once
-	archiveCloseErr error
+	routes             *routes
+	log                *logger.Logger
+	stopped            bool
+	store              *durable.Store
+	redis              frameworkredis.Redis
+	reconciler         *sandboxcenter.Reconciler
+	cancel             context.CancelFunc
+	done               chan struct{}
+	ownedArchive       io.Closer
+	archiveClose       sync.Once
+	archiveCloseErr    error
+	metrics            *Metrics
+	queueRefreshMu     sync.Mutex
+	metricsMu          sync.Mutex
+	metricsEnabled     bool
+	metricsCtx         context.Context
+	queueMetricsCancel context.CancelFunc
+	queueMetricsDone   chan struct{}
 }
 
 // New constructs an API using caller-owned resources. Stop joins background
@@ -88,7 +95,11 @@ func New(
 	if len(cfg.Worker.AllowedServices) == 0 {
 		authentication.Worker = nil
 	}
-	a := &API{log: log, store: store, redis: cache}
+	a := &API{
+		log: log, store: store, redis: cache,
+		metrics: DefaultMetrics(), metricsEnabled: cfg.HTTPServer.MetricsEnable,
+	}
+	sandboxcenter.DefaultSaveMetrics()
 	a.routes = newRoutes(
 		store,
 		cache,
@@ -199,6 +210,7 @@ func (a *API) Start(ctx context.Context) error {
 			ctx,
 			a.store,
 			a.redis,
+			a.metrics,
 			func(err error) { a.log.Errorf(ctx, "outbox publish failed: %v", err) },
 		)
 	}()
@@ -217,6 +229,12 @@ func (a *API) Start(ctx context.Context) error {
 			}
 		}()
 	}
+	a.metricsMu.Lock()
+	a.metricsCtx = ctx
+	if a.metricsEnabled {
+		a.startQueueMetrics()
+	}
+	a.metricsMu.Unlock()
 	go func() {
 		tasks.Wait()
 		close(a.done)
@@ -230,6 +248,17 @@ func (a *API) Stop(ctx context.Context) error {
 		return a.closeArchive()
 	}
 	a.cancel()
+	a.metricsMu.Lock()
+	a.metricsCtx = nil
+	metricsDone := a.queueMetricsDone
+	a.metricsMu.Unlock()
+	if metricsDone != nil {
+		select {
+		case <-metricsDone:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	select {
 	case <-a.done:
 		a.stopped = true
