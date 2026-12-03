@@ -284,12 +284,7 @@ func (h *Controller) submitMessage(c *core.Context) {
 			)
 			return
 		}
-		filter = memory.RecallFilter{
-			Terms:      req.MemoryFilter.Terms,
-			Tags:       req.MemoryFilter.Tags,
-			MaxEntries: req.MemoryFilter.MaxEntries,
-			MaxBytes:   req.MemoryFilter.MaxBytes,
-		}
+		filter = memory.RecallFilter(*req.MemoryFilter)
 	}
 	run, created, err := h.service.Submit(
 		c.Request.Context(),

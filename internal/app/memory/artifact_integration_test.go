@@ -470,3 +470,171 @@ func realArtifactStore(t *testing.T, endpoint, token string) *client.MemoryArchi
 	})
 	return archive
 }
+
+func TestArtifactIntegrationProjectSharedHistoryAndFixedBinding(t *testing.T) {
+	alice := memory.ArtifactBinding{TenantID: "tenant", ProjectID: "project", UserID: "alice"}
+	bob := memory.ArtifactBinding{TenantID: "tenant", ProjectID: "project", UserID: "bob"}
+	server := realArtifactServer(t, map[string]memory.ArtifactBinding{"alice": alice, "bob": bob})
+	archive := realArtifactStore(t, server.URL, "alice")
+	svc, store := testServiceWithArchive(t, archive)
+	ctx := sharedContext(t.Context())
+	project, _ := access.FromContext(ctx)
+	members := map[string]bool{"alice": true, "bob": true}
+	check := func(_ context.Context, user string, scope access.Scope) (bool, error) {
+		return scope == project && members[user], nil
+	}
+	svc.WithProjectReadCheck(check).WithProjectWriteCheck(check)
+	doc := sharedFact()
+	entry, err := svc.Create(ctx, "alice", "alice", "create", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Binding == nil || entry.Binding.UserID != "alice" || entry.Binding.TenantID != "tenant" ||
+		entry.Binding.ProjectID != "project" || entry.Binding.ArtifactID == "" || entry.ActiveVersionRef == nil {
+		t.Fatalf("missing creator binding: %+v", entry)
+	}
+	assertBinding := func(got *memory.Entry, err error) {
+		t.Helper()
+		if err != nil || got.Binding == nil || *got.Binding != *entry.Binding || got.Scope != entry.Scope {
+			t.Fatalf("binding changed: entry=%+v, err=%v, want=%+v", got, err, entry.Binding)
+		}
+	}
+	members["alice"] = false
+	doc.Summary = "Bob's edit"
+	updated, err := svc.Update(ctx, "bob", "bob", "update", entry.ID, entry.Revision, doc)
+	assertBinding(updated, err)
+	retired, err := svc.Retire(ctx, "bob", "bob", "retire", entry.ID, updated.Revision)
+	assertBinding(retired, err)
+	if retired.RetiredAt == nil {
+		t.Fatal("retire did not disable the entry")
+	}
+	doc.Summary = "Bob's restore"
+	restored, err := svc.Restore(ctx, "bob", "bob", "restore", entry.ID, retired.Revision, doc)
+	assertBinding(restored, err)
+	if restored.RetiredAt != nil {
+		t.Fatal("restore did not re-enable the entry")
+	}
+	members["alice"] = true
+	for _, user := range []string{"alice", "bob"} {
+		page, err := svc.ListVersions(ctx, user, entry.ID, 0, 10)
+		if err != nil || len(page.Items) != 3 {
+			t.Fatalf("%s history: %+v, %v", user, page, err)
+		}
+		for i, want := range []*memory.Entry{restored, updated, entry} {
+			item := page.Items[i]
+			if item.Actor != want.Source.Actor || item.AppliedRevision != want.Revision ||
+				item.Active != (i == 0) ||
+				item.VersionRef != *want.ActiveVersionRef {
+				t.Fatalf("%s history item %d: %+v", user, i, item)
+			}
+			version, err := svc.GetVersion(ctx, user, entry.ID, item.VersionRef.VersionID)
+			if err != nil || version.Document.Scope != entry.Scope ||
+				version.Document.Summary != want.Summary {
+				t.Fatalf("%s get version %d: %+v, %v", user, i, version, err)
+			}
+		}
+	}
+	wrongIdentity := NewService(store.DB(), realArtifactStore(t, server.URL, "bob")).WithProjectWriteCheck(check)
+	if _, err := wrongIdentity.Update(
+		ctx,
+		"bob",
+		"bob",
+		"wrong-identity",
+		entry.ID,
+		restored.Revision,
+		doc,
+	); !errors.Is(
+		err,
+		memory.ErrUnavailable,
+	) {
+		t.Fatalf("archive rejecting creator identity: %v", err)
+	}
+	for _, user := range []string{"outsider", "bob"} {
+		members[user] = false
+		if _, err := svc.Get(ctx, user, entry.ID); !errors.Is(err, memory.ErrNotFound) {
+			t.Fatalf("%s read: %v", user, err)
+		}
+		if _, err := svc.GetVersion(
+			ctx,
+			user,
+			entry.ID,
+			entry.ActiveVersionRef.VersionID,
+		); !errors.Is(
+			err,
+			memory.ErrNotFound,
+		) {
+			t.Fatalf("%s read version: %v", user, err)
+		}
+		if _, err := svc.List(ctx, user, "", 10); !errors.Is(err, memory.ErrForbidden) {
+			t.Fatalf("%s list: %v", user, err)
+		}
+		if _, err := svc.Update(
+			ctx,
+			user,
+			user,
+			"denied",
+			entry.ID,
+			restored.Revision,
+			doc,
+		); !errors.Is(
+			err,
+			memory.ErrForbidden,
+		) {
+			t.Fatalf("%s update: %v", user, err)
+		}
+		if _, err := svc.Retire(
+			ctx,
+			user,
+			user,
+			"denied",
+			entry.ID,
+			restored.Revision,
+		); !errors.Is(
+			err,
+			memory.ErrForbidden,
+		) {
+			t.Fatalf("%s retire: %v", user, err)
+		}
+		if _, err := svc.Restore(
+			ctx,
+			user,
+			user,
+			"denied",
+			entry.ID,
+			restored.Revision,
+			doc,
+		); !errors.Is(
+			err,
+			memory.ErrForbidden,
+		) {
+			t.Fatalf("%s restore: %v", user, err)
+		}
+	}
+}
+
+func TestArtifactIntegrationProjectSharedFirstArchiveUsesCreator(t *testing.T) {
+	binding := memory.ArtifactBinding{TenantID: "tenant", ProjectID: "project", UserID: "alice"}
+	server := realArtifactServer(t, map[string]memory.ArtifactBinding{"alice": binding})
+	local, store := testService(t)
+	local.WithProjectWriteCheck(allowMemoryProject)
+	ctx := sharedContext(t.Context())
+	doc := sharedFact()
+	entry, err := local.Create(ctx, "alice", "alice", "local-create", doc)
+	if err != nil || entry.Binding != nil {
+		t.Fatalf("local create: %+v, %v", entry, err)
+	}
+	localEdit, err := local.Update(ctx, "bob", "bob", "local-edit", entry.ID, entry.Revision, doc)
+	if err != nil || localEdit.Binding != nil || localEdit.Source.Actor != "bob" {
+		t.Fatalf("local edit: %+v, %v", localEdit, err)
+	}
+	svc := NewService(
+		store.DB(),
+		realArtifactStore(t, server.URL, "alice"),
+	).WithProjectWriteCheck(allowMemoryProject)
+	archived, err := svc.Update(ctx, "bob", "bob", "archive-edit", entry.ID, localEdit.Revision, doc)
+	if err != nil || archived.Binding == nil || archived.Binding.UserID != "alice" ||
+		archived.ActiveVersionRef == nil ||
+		archived.Source.Actor != "bob" {
+		t.Fatalf("first archive after local edits: %+v, %v", archived, err)
+	}
+}

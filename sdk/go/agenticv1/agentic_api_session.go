@@ -35,6 +35,12 @@ type MemoryRecallFilter struct {
 	Tags       []string `json:"tags,omitempty"`
 	MaxEntries int      `json:"maxEntries,omitempty"`
 	MaxBytes   int      `json:"maxBytes,omitempty"`
+
+	// IncludeProjectShared defaults to true for authorized project recall.
+	IncludeProjectShared *bool `json:"includeProjectShared,omitempty"`
+
+	// Mode selects exact matching or hybrid ranking. An empty value uses exact matching.
+	Mode string `json:"mode,omitempty" enums:",exact,hybrid" default:"exact"`
 }
 
 type ListSessionsOptions struct {

@@ -94,6 +94,9 @@ func (s *Service) prepareChat(
 	memorySelection memory.Selection,
 	filter memory.RecallFilter,
 ) (context.Context, execpkg.SubmitCommand, durable.PrepareSubmission, *execpkg.Run, error) {
+	if err := validateRecallFilter(memorySelection, filter); err != nil {
+		return ctx, execpkg.SubmitCommand{}, nil, nil, err
+	}
 	var conversation table.Session
 	needsArtifact := hasArtifactAttachments(attachments)
 	projectAuthorized := false
@@ -208,6 +211,9 @@ func (s *Service) SubmitApplication(
 	memorySelection memory.Selection,
 	filter memory.RecallFilter,
 ) (*execpkg.Run, bool, error) {
+	if err := validateRecallFilter(memorySelection, filter); err != nil {
+		return nil, false, err
+	}
 	scope, verified := access.FromContext(ctx)
 	needsArtifact := hasArtifactAttachments(spec.Attachments)
 	if verified && (scope.TenantID == "" || spec.Scope == nil ||
@@ -407,7 +413,16 @@ func normalizeMemorySelection(selection memory.Selection) memory.Selection {
 
 func emptyRecallFilter(filter memory.RecallFilter) bool {
 	return len(filter.Terms) == 0 && len(filter.Tags) == 0 &&
-		filter.MaxEntries == 0 && filter.MaxBytes == 0
+		filter.MaxEntries == 0 && filter.MaxBytes == 0 && filter.IncludeProjectShared == nil &&
+		filter.Mode == ""
+}
+
+func validateRecallFilter(selection memory.Selection, filter memory.RecallFilter) error {
+	if !filter.ValidMode() ||
+		normalizeMemorySelection(selection) == memory.SelectionOff && !emptyRecallFilter(filter) {
+		return memory.ErrInvalid
+	}
+	return nil
 }
 
 func chatRequestHash(

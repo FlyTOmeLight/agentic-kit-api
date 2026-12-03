@@ -29,20 +29,23 @@ const (
 // with other API instances. Errors are aggregated per pass: one failed
 // operation must not stop the remaining candidates.
 func (s *Service) ResumePending(ctx context.Context, limit int) (int, error) {
-	if s.archive == nil || limit < 1 {
+	if limit < 1 {
 		return 0, nil
 	}
 	var rows []table.MemoryOperation
-	if err := s.db.WithContext(ctx).
-		Where(
-			"status = ? AND op_type IN ? AND (archive_until IS NULL OR archive_until <= clock_timestamp())",
-			string(memory.OperationPending),
-			[]string{
-				string(memory.OperationCreate),
-				string(memory.OperationUpdate),
-				string(memory.OperationRestore),
-			},
-		).
+	query := s.db.WithContext(ctx)
+	if s.archive == nil {
+		query = query.Where("proposal_id <> '' AND binding IS NULL")
+	}
+	if err := query.Where(
+		"status = ? AND op_type IN ? AND (archive_until IS NULL OR archive_until <= clock_timestamp())",
+		string(memory.OperationPending),
+		[]string{
+			string(memory.OperationCreate),
+			string(memory.OperationUpdate),
+			string(memory.OperationRestore),
+		},
+	).
 		Order("updated_at, id").
 		Limit(limit).
 		Find(&rows).Error; err != nil {
@@ -71,9 +74,24 @@ func (s *Service) ResumePending(ctx context.Context, limit int) (int, error) {
 			continue
 		}
 		opCtx, cancel := context.WithTimeout(ctx, resumeBudget)
-		if err := s.checkProjectWrite(opCtx, op.OwnerID, access.Scope{
+		if err := s.checkProjectWrite(opCtx, operationWriter(doc.Scope, op), access.Scope{
 			TenantID: op.TenantID, ProjectID: doc.Scope.Project,
 		}); err != nil {
+			if op.ProposalID != "" && errors.Is(err, memory.ErrForbidden) {
+				rejectErr := s.rejectForbiddenProposalOperation(opCtx, op)
+				cancel()
+				if rejectErr != nil {
+					errs = append(
+						errs,
+						fmt.Errorf(
+							"reject forbidden proposal operation %s: %w",
+							op.ID,
+							rejectErr,
+						),
+					)
+				}
+				continue
+			}
 			cancel()
 			errs = append(errs, fmt.Errorf("resume memory operation %s: %w", op.ID, err))
 			if touchErr := s.deferPendingOperation(ctx, op.ID); touchErr != nil {
@@ -81,6 +99,22 @@ func (s *Service) ResumePending(ctx context.Context, limit int) (int, error) {
 					errs,
 					fmt.Errorf("resume memory operation %s: defer receipt: %w", op.ID, touchErr),
 				)
+			}
+			continue
+		}
+		if op.ProposalID != "" {
+			_, err := s.runContentOperation(opCtx, op)
+			cancel()
+			if err == nil {
+				resumed++
+			} else if !errors.Is(err, memory.ErrPending) && !errors.Is(err, memory.ErrConflict) {
+				errs = append(errs, fmt.Errorf("resume memory operation %s: %w", op.ID, err))
+				if touchErr := s.deferPendingOperation(ctx, op.ID); touchErr != nil {
+					errs = append(
+						errs,
+						fmt.Errorf("defer memory operation %s: %w", op.ID, touchErr),
+					)
+				}
 			}
 			continue
 		}
@@ -120,7 +154,40 @@ func (s *Service) ResumePending(ctx context.Context, limit int) (int, error) {
 		}
 		resumed++
 	}
-	return resumed, errors.Join(errs...)
+	reconciled, err := s.reconcileApplyingProposals(ctx, limit)
+	return resumed + reconciled, errors.Join(append(errs, err)...)
+}
+
+func (s *Service) reconcileApplyingProposals(ctx context.Context, limit int) (int, error) {
+	var rows []struct{ ID, TenantID string }
+	if err := s.db.WithContext(ctx).Table("memory_proposal AS p").Select("p.id, p.tenant_id").
+		Joins(`JOIN memory_operation AS o ON o.tenant_id = p.tenant_id
+			AND o.id = p.applied_operation_id AND o.proposal_id = p.id`).
+		Where("p.status = ? AND o.status IN ?", memory.ProposalApplying,
+			[]memory.OperationStatus{memory.OperationApplied, memory.OperationRejected}).
+		Order("p.updated_at, p.id").Limit(limit).Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	var reconciled int
+	var errs []error
+	for _, row := range rows {
+		var settled bool
+		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			proposal, err := lockProposal(tx, row.TenantID, row.ID)
+			if err != nil || proposal.Status != memory.ProposalApplying {
+				return err
+			}
+			_, err = proposalOperation(tx, proposal)
+			settled = proposal.Status != memory.ProposalApplying
+			return err
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reconcile memory proposal %s: %w", row.ID, err))
+		} else if settled {
+			reconciled++
+		}
+	}
+	return reconciled, errors.Join(errs...)
 }
 
 func (s *Service) deferPendingOperation(ctx context.Context, id string) error {

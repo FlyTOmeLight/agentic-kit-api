@@ -6,12 +6,12 @@
 
 | 仓库 | 分支 / 引用 | 提交 SHA | 提交时间 | 备注 |
 | --- | --- | --- | --- | --- |
-| `agentic-kit-api` | `main` | `v0.14.0` | `2026-12-01` | 已完成 P0-1..P0-4、P1-5（通用 Skill）、P1-6（Session Fork）、P1-7A（沙箱热复用）与 P1-7B（受限浏览器工具集） |
+| `agentic-kit-api` | `main` | `v0.15.0` | `2026-12-03` | 已完成 P0-1..P0-4、P1-5（通用 Skill）、P1-6（Session Fork）、P1-7A（沙箱热复用）、P1-7B（受限浏览器工具集）与 P1-8（Memory 演进：`ProjectShared`、受控记忆提议、PostgreSQL 混合检索） |
 | `agentic-kit-worker` | `main` | `v0.8.0` | `2026-12-01` | 已完成 P0-1..P0-4、P1-5（`load_skill`）、P1-7A（会话级热复用）与 P1-7B（显式工具集挂载、9 受限浏览器工具与单事务截图制品） |
 | `~/Code/agentic-kit` | `origin/dev-v2.0.0` | `c9ecfe80` | `2026-11-23 18:13:44 +0800` | 最新主开发线（`skill update`） |
 | `~/Code/agentic-kit` | `origin/dev-2.0.0` | `18ab6c92` | `2026-11-23 07:16:03 +0000` | 同日分支，合入 `chrome-devtools-cli` 内置技能（与 `origin/dev-v2.0.0` 相差 1 vs 3 个提交） |
 
-最近对比日期：`2026-12-01`（说明：`~/Code/agentic-kit` 本地工作区当前停留在 `release-v1.5.2` `c714dd3f`，对比仍以远端活跃分支 `origin/dev-v2.0.0` 及其 `origin/dev-2.0.0` 增量为基线，重点同步本仓与配套 Worker 完成 P1-5..P1-7 后的现况）。
+最近对比日期：`2026-12-03`（说明：`~/Code/agentic-kit` 本地工作区当前停留在 `release-v1.5.2` `c714dd3f`，对比仍以远端活跃分支 `origin/dev-v2.0.0` 及其 `origin/dev-2.0.0` 增量为基线，重点同步本仓完成 P1-8 后 P0/P1 全部落地的现况）。
 
 ---
 
@@ -102,7 +102,7 @@
   3. **架构解耦干净且安全边界明确**：零垂直场景耦合，Forge 租户/项目权限、Memory 受众隔离、Callback HMAC 验签与 LayerFS 内容寻址校验边界清晰，Go SDK 纯净易复用。
 * **局限**：
   1. **产品层开箱能力较少**：不内置工作流图引擎、技能包市场、RAG 知识库接入、Playwright 浏览器工具与 IM 机器人渠道，业务方需在外部应用层自行组装。
-  2. **P1/P2 高阶生态与智能化仍在补齐**：通用 Skill 挂载、会话 Fork、沙箱热复用与受限浏览器、Memory `ProjectShared`/提议/混合检索以及全链路 OTel 指标尚未落地；子 Run 的 Sandbox 写入当前按契约不回流父工作区，Artifact 视觉附件暂待接入签名 URL 直传。
+  2. **P2 运维护栏仍在补齐**：P0 与 P1 能力已全部落地，当前剩余 P2 项（明确零消费模型重试、全链路 OTel 与队列指标、异常滞留态运维巡检与会话筛选）；子 Run 的 Sandbox 写入当前按契约不回流父工作区，Artifact 视觉附件暂待接入签名 URL 直传。
   3. **运行期外部依赖门槛较高**：完整运行依赖 `artifact-go` 与 `forge-tenant-api`，生产级跨节点沙箱保存恢复需配置 JuiceFS `ReadWriteMany` 存储类。
 
 ### `~/Code/agentic-kit`（`origin/dev-v2.0.0` / `origin/dev-2.0.0`）
@@ -134,7 +134,7 @@
 | **P1** | 5 | 按需加载的通用 Skill 挂载协议（不含技能市场） | API + Worker + SDK | `已完成` | 依托 `artifact-go v0.5.2`（`agent-skill`）实现零数据库迁移提交期清单冻结、`context-v4` `skills` 目录摘要、受控租约读接口 `POST /internal/v1/worker/runs/{id}/skills/read`（短期 `download` grant + S3 读取 + 有界缓存），以及 Worker `load_skill` 只读工具、`durable_step` 重放与 16 KiB `Exempt`/`skill` pin 压缩降级保护 |
 | **P1** | 6 | 会话分支（Session Fork）与工作区检查点联动分叉 | API + SDK | `已完成` | 新增 `POST /v1/sessions/{id}/fork` 与 `Sessions.Fork` SDK，单事务复制作用域/历史消息（≤5000）/推导压缩水位，拦截交错 `Blocked` Run 与子会话分叉，联动绑定 LayerFS `restoreFromSandboxID` 并在 `ExecutionSpec.sessionID` 续跑时自动校验 profile/workspace 并冻结恢复链与文件索引 |
 | **P1** | 7 | 沙箱会话级热复用（Idle TTL）与受限浏览器工具集 | API + Worker | `已完成` | **P1-7A 已完成**（API `v0.13.0` + Worker `v0.7.0`）：会话级 Idle TTL 热复用、两段式 `Idling`/`Idle`/`Rebinding` 状态机、按代际租约绑定、Guard `/idle` 换代协议、`Store.Defer` 工作区等待与 Fork/Goal/FileIndex 协同；**P1-7B 已完成**（API `v0.14.0` + Worker `v0.8.0`）：默认关闭全链路特性门控、受控出口代理（`SafeDialContext` 防 SSRF/DNS rebinding/重定向/WS 与两级可信出口透传）、Sandbox Center 按冻结 Spec 强授权与 `/browser` 协议、Guard UID `65533` 隔离与独立挂载点 `/workspace/.browser-screenshots` 可信截图、以及 Worker 显式工具集挂载、9 个受限浏览器工具与单事务 `FileArtifact` 落库 |
-| **P1** | 8 | Memory 演进：`ProjectShared`、受控记忆提议与混合检索 | API | `待实施` | 补齐项目共享读写授权、候选提议流程及 PostgreSQL 全文/向量召回 |
+| **P1** | 8 | Memory 演进：`ProjectShared`、受控记忆提议与混合检索 | API + SDK | `已完成` | API `v0.15.0` 落地 `ProjectShared` 项目共享记忆维护与召回（统一归属 `project:<id>`、成员级回执隔离、跨成员版本历史与 `IncludeProjectShared` 开关）、受控记忆提议工作流（5 个 `/v1/memory-proposals*` 接口、项目共享强制人工审批、单事务 `Applying`+Operation、服务端权威 `EvidenceRef` 校验与失败自动回退）及零扩展 PostgreSQL 原生 FTS + CJK/词法 RRF 混合检索（`RecallFilter.Mode=hybrid`、向后兼容 `exact` 默认、存量 `NULL` 向量兼容与幂等升级指南 [memory-evolution-upgrade.md](memory-evolution-upgrade.md)） |
 | **P2** | 9 | 明确零消费场景的模型限流/瞬时网络退避重试 | Worker | `待实施` | 与未知消费 `Blocked` 隔离，仅对明确未计费瞬态失败自动退避重试 |
 | **P2** | 10 | 跨 API-DB-Worker 全链路 OpenTelemetry 与队列指标 | API + Worker | `待实施` | 透传 `traceparent`，暴露队列深度、租约续期与 Outbox 滞后 Prometheus 指标 |
 | **P2** | 11 | 异常滞留态（`Blocked` / `SaveBlocked` / `Pending`）巡检与会话检索 | API | `待实施` | 补齐内部运维只读巡检列表与会话基础筛选接口 |
@@ -146,11 +146,11 @@
   2. **标准 MCP 工具协议（`P0-2`，已完成）**：在保持拒绝 `AppForgeMCP` 等专有协议前提下，已落地标准 Streamable HTTP MCP 发现（`mcp__<server>__<tool>`）、本地配置驱动策略映射、凭据环境变量格式/保留名校验与 Worker `[Credentials]` 白名单、隐私头默认不转发以及 `durable_step` 重放保护与会话清理。
   3. **Worker 子智能体执行闭环（`P0-3`，已完成）**：已落地 `subAgents`（专职冻结+独立单价）与 `selfDelegate`（动态委派）双模式、单事务 `SpawnChildAndAwait`、统一终态收口与防死锁锁序、`child:` 回调隔离及 Worker `delegate_subagent` 护栏（静态工具上限 127 / 委派 126，运行时总计 128）。
   4. **多模态附件与产物索引（`P0-4`，已完成）**：已落地类型化 `Attachment`/`FileArtifact`/`ModelSpec.inputModalities`、公网 `https://` 直传 SSRF 拦截、`artifact-go ResolveAttachment` 强鉴权与版本冻结、单事务 `FinishStepWithArtifacts`、`context-v4` 视觉 token 计量与 `files` 固定索引块，以及 Worker `UserInputMultiContent` 安全渲染。
-* **P1（中期高优，强化长程协同与上下文效率）**
+* **P1（已全部落地，覆盖长程协同、沙箱浏览器与记忆演进）**
   5. **通用 Skill 挂载协议（`P1-5`，已完成）**：不引入技能市场与收藏夹产品接口，技能版本与文件完全托管在 `artifact-go`（`agent-skill`）；API 提交期冻结不可变版本与文件清单并注入 `skills` 目录摘要，通过 `/internal/v1/worker/runs/{id}/skills/read` 按有效租约与 Run 权威身份发放短期下载凭证读取；Worker 暴露内置只读 `load_skill` 工具（`durable_step` 防重复拉取），并在压缩中保护最新 `SKILL.md`（超限时自动降级为重载提示）。
   6. **会话分支与检查点联动分叉（`P1-6`，已完成）**：在 [session/router.go](../internal/app/session/router.go) 与 [session_fork.go](../pkg/durable/session_fork.go) 落地 `POST /v1/sessions/:id/fork` 及 `Sessions.Fork` SDK，按已完成轮次边界在单事务内复制作用域、推导压缩水位摘要与历史消息（保留原 `runID` 溯源），联动绑定 LayerFS 检查点 `restoreFromSandboxID`，并扩展 `ExecutionSpec.sessionID`、`loadConversationHistory` 与 `loadSessionFileIndex` 支持多级分叉续跑与工作区恢复。
   7. **沙箱会话级热复用与受限浏览器工具（`P1-7`，已完成）**：**P1-7A（已完成）**已在 [sandboxcenter](../internal/sandboxcenter/)、`guard-execd`、`pkg/durable` 与 Worker 落地会话级 Idle TTL 热复用（`Idling`/`Idle`/`Rebinding` 两段式状态机、按代际 `LeaseID`/`Generation` 鉴权、会话行串行选工作区、`Store.Defer` 不耗尝试次数退避、仅终代回填检查点、Fork/Goal/FileIndex 协同及存量库升级指南）；**P1-7B（已完成）**已在 [pkg/browserpolicy](../pkg/browserpolicy/)、[internal/browserproxy](../internal/browserproxy/)、[cmd/browser-egress-proxy](../cmd/browser-egress-proxy/)、[sandboxcenter](../internal/sandboxcenter/browser.go)、`guard-execd`、`browser_driver.py` 与 Worker 落地默认关闭特性门控、受控出口代理、`POST /v1/sandboxes/:id/browser` 持久浏览器协议（UID `65533` 隔离、stdin 传参、`/stop` 硬停止与 `/idle` 毫秒级打断、独立挂载点 `/workspace/.browser-screenshots` 可信截图发布）、Worker 显式按名挂载工具集、9 个受限浏览器工具与单事务 `FileArtifact` 落库（部署与灰度开闸见 [browser-rollout.md](sandbox-center/browser-rollout.md)）。
-  8. **Memory 体系演进（`P1-8`）**：按 [Memory 设计](memory-design.md) 补齐基于 Forge 读写权限的 `ProjectShared` 共享记忆维护与召回；引入受控的候选记忆提议（Memory Proposal）流程（个人可自动生效、项目共享需人工确认）；结合 PostgreSQL `pg_trgm` / 全文检索或可选 `pgvector` 增强语义召回，避免引入 OpenSearch 额外依赖。
+  8. **Memory 体系演进（`P1-8`，已完成）**：已在 [pkg/memory](../pkg/memory/)、[internal/app/memory](../internal/app/memory/)、[internal/table](../internal/table/) 与 [Go SDK](../sdk/go/agenticv1/agentic_client_memory_proposal.go) 落地三阶段演进：其一，补齐基于 Forge 读写权限的 `ProjectShared` 共享记忆维护、跨成员版本历史与 `RecallTx` 召回（统一条目归属 `project:<id>` 与真实调用者回执隔离、`IncludeProjectShared` 默认开启开关与幂等请求哈希绑定）；其二，新增受控候选记忆提议（Memory Proposal）与 5 个 `/v1/memory-proposals*` 接口（`ProjectShared` 强制人工审批、个人可选 `AutoApply`、每项目 200 条待审上限、服务端权威 `EvidenceRef` 校验、`memory_proposal → memory_operation → memory_entry` 全局锁序及撤权/离线恢复闭环）；其三，在零外部扩展前提下基于 PostgreSQL 原生 `tsvector` + GIN 索引与 Go 词法/CJK 二元组 RRF 融合落地 `RecallFilter.Mode=hybrid` 混合召回（默认 `exact` 完全向后兼容，存量 `NULL` 向量仍可召回），并提供幂等存量库升级指南 [memory-evolution-upgrade.md](memory-evolution-upgrade.md)。
 * **P2（规模化生产运维护栏）**
   9. **明确零消费模型重试（`P2-9`）**：保持响应中断时 `InflightModel` fail-closed `Blocked` 保护不变；针对 TCP 建连失败、HTTP `429` 等明确未产生计费的瞬时错误，在 Worker 清除在途标记后执行指数退避重试，避免长程 `Goal` 因限流抖动直接终止。
   10. **全链路 OTel 与队列指标（`P2-10`）**：在 `durable_run` 透传 W3C `traceparent` 串联 API、PostgreSQL 队列、Worker 与 SSE，并暴露待领取队列深度、Claim 耗时、租约续期失败数、Outbox 积压及 LayerFS 保存耗时等 Prometheus 指标。
@@ -193,6 +193,7 @@
 
 ### 历史对比记录
 
+* **2026-12-03 P1-8（Memory 演进）全部落地，P0/P1 里程碑收官**：基于 `agentic-kit-api`（`v0.15.0`，Chart `0.12.0`；`agentic-kit-worker` 零改动），完成 `ProjectShared` 共享记忆隔离与召回、受控记忆提议（Memory Proposal）审批与服务端证据校验闭环，以及零外部扩展的 PostgreSQL 原生 FTS + CJK/词法 RRF 混合检索，并补充存量库幂等升级文档 [memory-evolution-upgrade.md](memory-evolution-upgrade.md)。至此 P0 与 P1 共 8 项核心能力全部完成，下一阶段进入 P2（P2-9..P2-11 生产运维护栏）。
 * **2026-12-01 P1-5..P1-7（通用 Skill、Session Fork、沙箱热复用与受限浏览器）全部落地**：基于 `agentic-kit-api`（`v0.14.0`）与 `agentic-kit-worker`（`v0.8.0`），相继完成 P1-5（通用 Skill 按需挂载）、P1-6（Session Fork 与工作区检查点联动分叉）、P1-7A（会话级 Idle TTL 沙箱热复用）与 P1-7B（受限浏览器工具集：默认关闭门控、受控出口代理、Center 强授权、Guard UID `65533` 隔离与独立挂载点截图发布、Worker 显式工具集挂载及 9 个受限浏览器工具与单事务制品落库）。下一阶段进入 P1-8（Memory 演进）。
 * **2026-11-27 P0-1..P0-4 全部落地与整体复审收口**：基于 `agentic-kit-api`（`v0.10.1`）与 `agentic-kit-worker`（`v0.5.1`），已全部补齐 P0-1（双流 SSE 实时输出）、P0-2（标准 Streamable HTTP MCP）、P0-3（双模式 Sub-Agent 闭环）与 P0-4（多模态附件与会话文件索引），并同步完成凭据环境变量白名单/保留名拦截、127/126/128 工具上限统一、流式首响与空闲超时解耦、直传媒体公网 HTTPS SSRF 拦截、SSE `XREVRANGE` 有界补发及 SDK/文档同步。下一阶段进入 P1（通用 Skill、Session Fork、沙箱热复用/受限浏览器、Memory 演进）。
 * **2026-11-24 首版全量基线对比**：基于 `agentic-kit-api`（`main` @ `54922f0`）+ `agentic-kit-worker`（`main` @ `0434172`）与 `~/Code/agentic-kit`（`origin/dev-v2.0.0` @ `c9ecfe80` 及 `origin/dev-2.0.0` @ `18ab6c92`）完成全量架构、路由、持久执行、上下文压缩、记忆、沙箱、技能、渠道与工作流对比，并确立 P0/P1/P2 共 11 项内核待补齐能力进度基线（`P0-3` 为 `部分就绪`，其余 10 项为 `待实施`）。确认本仓库已完成 `context-v4` 与 `ActorProject` 记忆隔离等内核能力建设，后续重点按 P0 优先推进流式输出、标准 MCP、子智能体闭环与多模态附件契约，同时保持工作流、技能市场、渠道与专有插件继续归属外部场景层。

@@ -63,15 +63,26 @@ func (c *memoryClient) Get(ctx context.Context, id string) (*memory.Entry, error
 }
 
 func (c *memoryClient) List(ctx context.Context, opts *ListMemoriesOptions) (*Page[memory.Entry], error) {
-	return jsonResult[Page[memory.Entry]](
+	query := url.Values{}
+	if opts != nil {
+		query = opts.PageOptions.query()
+		if opts.ScopeKind != "" {
+			query.Set("scopeKind", string(opts.ScopeKind))
+		}
+	}
+	entries, err := jsonResult[[]memory.Entry](
 		ctx,
 		c.transport,
 		http.MethodGet,
-		withQuery("/v1/memories", opts.PageOptions.query()),
+		withQuery("/v1/memories", query),
 		nil,
 		nil,
 		http.StatusOK,
 	)
+	if err != nil {
+		return nil, err
+	}
+	return &Page[memory.Entry]{Items: *entries}, nil
 }
 
 func (c *memoryClient) Update(ctx context.Context, id string, req *UpdateMemoryRequest) (*memory.Entry, error) {

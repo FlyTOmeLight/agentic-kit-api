@@ -80,12 +80,7 @@ func (h *Controller) submitExecution(c *core.Context) {
 			)
 			return
 		}
-		filter = memory.RecallFilter{
-			Terms:      req.MemoryFilter.Terms,
-			Tags:       req.MemoryFilter.Tags,
-			MaxEntries: req.MemoryFilter.MaxEntries,
-			MaxBytes:   req.MemoryFilter.MaxBytes,
-		}
+		filter = memory.RecallFilter(*req.MemoryFilter)
 	}
 	r, created, err := h.execution.SubmitApplication(
 		c.Request.Context(),

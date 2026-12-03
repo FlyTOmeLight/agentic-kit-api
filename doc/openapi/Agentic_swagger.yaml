@@ -248,6 +248,23 @@ definitions:
     required:
     - name
     type: object
+  agenticv1.CreateMemoryProposalRequest:
+    properties:
+      autoApply:
+        type: boolean
+      baseRevision:
+        type: integer
+      document:
+        $ref: '#/definitions/memory.Document'
+      expiresAt:
+        type: integer
+      rationale:
+        type: string
+      targetEntryID:
+        type: string
+    required:
+    - document
+    type: object
   agenticv1.CreateMemoryRequest:
     properties:
       document:
@@ -378,10 +395,23 @@ definitions:
     type: object
   agenticv1.MemoryRecallFilter:
     properties:
+      includeProjectShared:
+        description: IncludeProjectShared defaults to true for authorized project
+          recall.
+        type: boolean
       maxBytes:
         type: integer
       maxEntries:
         type: integer
+      mode:
+        default: exact
+        description: Mode selects exact matching or hybrid ranking. An empty value
+          uses exact matching.
+        enum:
+        - ""
+        - exact
+        - hybrid
+        type: string
       tags:
         items:
           type: string
@@ -451,6 +481,11 @@ definitions:
         type: integer
     required:
     - expectedRevision
+    type: object
+  agenticv1.ReviewMemoryProposalRequest:
+    properties:
+      note:
+        type: string
     type: object
   agenticv1.Run:
     properties:
@@ -952,6 +987,56 @@ definitions:
       validUntil:
         type: integer
     type: object
+  memory.Proposal:
+    properties:
+      actor:
+        type: string
+      appliedEntryID:
+        type: string
+      appliedOperationID:
+        type: string
+      appliedRevision:
+        type: integer
+      autoApply:
+        type: boolean
+      baseRevision:
+        type: integer
+      createdAt:
+        type: integer
+      document:
+        $ref: '#/definitions/memory.Document'
+      expiresAt:
+        type: integer
+      id:
+        type: string
+      owner:
+        type: string
+      rationale:
+        type: string
+      reviewNote:
+        type: string
+      reviewedAt:
+        type: integer
+      reviewedBy:
+        type: string
+      scope:
+        $ref: '#/definitions/memory.Scope'
+      status:
+        type: string
+      targetEntryID:
+        type: string
+      updatedAt:
+        type: integer
+    type: object
+  memory.ProposalPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/memory.Proposal'
+        type: array
+      nextCursor:
+        type: string
+    type: object
   memory.Scope:
     properties:
       actor:
@@ -975,6 +1060,10 @@ definitions:
         items:
           $ref: '#/definitions/memory.SourceEvidence'
         type: array
+      proposalID:
+        type: string
+      proposer:
+        type: string
     type: object
   memory.SourceEvidence:
     properties:
@@ -2260,6 +2349,15 @@ paths:
         in: query
         name: limit
         type: integer
+      - description: 作用域
+        enum:
+        - OwnerPrivate
+        - ActorPrivate
+        - ActorProject
+        - ProjectShared
+        in: query
+        name: scopeKind
+        type: string
       produces:
       - application/json
       responses:
@@ -2269,6 +2367,10 @@ paths:
             items:
               $ref: '#/definitions/agenticv1.MemoryEntry'
             type: array
+        "400":
+          description: 参数无效
+          schema:
+            $ref: '#/definitions/errors.Error'
         "403":
           description: 缺少项目读权限
           schema:
@@ -2546,6 +2648,235 @@ paths:
       security:
       - BearerAuth: []
       summary: 查询记忆版本
+      tags:
+      - Memory
+  /v1/memory-proposals:
+    get:
+      parameters:
+      - description: 持久化状态
+        in: query
+        name: status
+        type: string
+      - description: 目标范围
+        in: query
+        name: scopeKind
+        type: string
+      - description: 目标条目 ID
+        in: query
+        name: targetEntryID
+        type: string
+      - description: 每页数量，默认 50，最大 100
+        in: query
+        name: limit
+        type: integer
+      - description: 上一页返回的 nextCursor
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/memory.ProposalPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 列出可见的记忆提议
+      tags:
+      - Memory
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 幂等键
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: 记忆提议
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/agenticv1.CreateMemoryProposalRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/memory.Proposal'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 提交记忆提议
+      tags:
+      - Memory
+  /v1/memory-proposals/{id}:
+    get:
+      parameters:
+      - description: 提议 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/memory.Proposal'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 查看记忆提议
+      tags:
+      - Memory
+  /v1/memory-proposals/{id}/approve:
+    post:
+      consumes:
+      - application/json
+      description: 项目写权限成员可审批自己的提议。归档暂不可用时可用同一键重试。
+      parameters:
+      - description: 提议 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 幂等键
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: 审批备注
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/agenticv1.ReviewMemoryProposalRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/memory.Proposal'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 批准记忆提议
+      tags:
+      - Memory
+  /v1/memory-proposals/{id}/reject:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 提议 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 幂等键
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: 驳回或撤回备注
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/agenticv1.ReviewMemoryProposalRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/memory.Proposal'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 驳回或撤回记忆提议
       tags:
       - Memory
   /v1/runs/{id}:

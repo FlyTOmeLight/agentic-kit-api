@@ -15,6 +15,14 @@ const (
 	ScopeProjectShared ScopeKind = "ProjectShared"
 )
 
+// ProjectSharedOwner returns the canonical owner of memories shared by a project.
+func ProjectSharedOwner(projectID string) string {
+	if projectID == "" {
+		return ""
+	}
+	return "project:" + projectID
+}
+
 // Scope is the exact identity and isolation key of a Memory entry.
 type Scope struct {
 	Kind    ScopeKind `json:"kind"`
@@ -53,6 +61,7 @@ type SourceClass string
 
 const (
 	SourceHumanConfirmed SourceClass = "HumanConfirmed"
+	SourceProposal       SourceClass = "Proposal"
 )
 
 // SourceEvidence references an authorized run/message/step/event.
@@ -66,9 +75,11 @@ type SourceEvidence struct {
 
 // Source records who confirmed this content and under what evidence.
 type Source struct {
-	Class    SourceClass      `json:"class"`
-	Actor    string           `json:"actor"`
-	Evidence []SourceEvidence `json:"evidence,omitempty"`
+	Class      SourceClass      `json:"class"`
+	Actor      string           `json:"actor"`
+	Evidence   []SourceEvidence `json:"evidence,omitempty"`
+	Proposer   string           `json:"proposer,omitempty"`
+	ProposalID string           `json:"proposalID,omitempty"`
 }
 
 // Conditions constrains when the entry applies.
@@ -167,15 +178,32 @@ const (
 	SelectionRecall Selection = "Recall"
 )
 
+const (
+	RecallModeExact  = "exact"
+	RecallModeHybrid = "hybrid"
+)
+
 // RecallFilter narrows one explicit recall request. Terms must all match
 // the entry text; Tags must all appear in Conditions.TaskTags. MaxEntries
 // and MaxBytes bound the frozen material; zero falls back to defaults,
-// negative disables the corresponding bound.
+// negative disables the corresponding bound. Project memories are included
+// by default in a verified project scope.
 type RecallFilter struct {
 	Terms      []string `json:"terms,omitempty"`
 	Tags       []string `json:"tags,omitempty"`
 	MaxEntries int      `json:"maxEntries,omitempty"`
 	MaxBytes   int      `json:"maxBytes,omitempty"`
+
+	// IncludeProjectShared defaults to true for authorized project recall.
+	IncludeProjectShared *bool `json:"includeProjectShared,omitempty"`
+
+	// Mode defaults to exact when omitted.
+	Mode string `json:"mode,omitempty"`
+}
+
+// ValidMode reports whether the recall mode is supported.
+func (f RecallFilter) ValidMode() bool {
+	return f.Mode == "" || f.Mode == RecallModeExact || f.Mode == RecallModeHybrid
 }
 
 // OperationType names the intent of a memory write.
@@ -203,6 +231,7 @@ type Operation struct {
 	TenantID         string           `json:"tenantID"`
 	OwnerID          string           `json:"ownerID"`
 	RequestKey       string           `json:"requestKey"`
+	ProposalID       string           `json:"proposalID,omitempty"`
 	IntentDigest     string           `json:"intentDigest"`
 	Type             OperationType    `json:"type"`
 	EntryID          string           `json:"entryID"`

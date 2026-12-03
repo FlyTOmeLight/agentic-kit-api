@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -26,6 +27,10 @@ func bindIdempotencyKey(c *core.Context, key *string) bool {
 		serrors.AbortWithError(c, err)
 		return false
 	}
+	if !validMemoryRequestKey(header.IdempotencyKey) {
+		apperror.Respond(c, memory.ErrInvalid)
+		return false
+	}
 	*key = header.IdempotencyKey
 	return true
 }
@@ -39,6 +44,13 @@ func (h *Controller) RegisterRoutes(v1 *core.RouterGroup) {
 	g.GET("/:id/versions/:versionID", h.getVersion)
 	g.PUT("/:id", h.update)
 	g.POST("/:id/retire", h.retire)
+
+	proposals := v1.Group("/memory-proposals")
+	proposals.POST("", h.createProposal)
+	proposals.GET("", h.listProposals)
+	proposals.GET("/:id", h.getProposal)
+	proposals.POST("/:id/approve", h.approveProposal)
+	proposals.POST("/:id/reject", h.rejectProposal)
 }
 
 // listMemoryVersions lists adopted archived versions.
@@ -130,6 +142,15 @@ func (h *Controller) create(c *core.Context) {
 	owner := auth.UserID(c)
 	entry, err := h.service.Create(c.Request.Context(), owner, owner, req.IdempotencyKey, req.Document)
 	if err != nil {
+		if req.Document.Scope.Kind == memory.ScopeProjectShared && errors.Is(err, memory.ErrSubjectConflict) {
+			serrors.Abort(
+				c,
+				http.StatusConflict,
+				subjectConflictReason,
+				"a shared memory with this subject already exists",
+			)
+			return
+		}
 		apperror.Respond(c, err)
 		return
 	}
@@ -163,7 +184,9 @@ func (h *Controller) get(c *core.Context) {
 // @Security BearerAuth
 // @Param after query string false "游标"
 // @Param limit query int false "数量" default(50)
+// @Param scopeKind query string false "作用域" Enums(OwnerPrivate,ActorPrivate,ActorProject,ProjectShared)
 // @Success 200 {array} agenticv1.MemoryEntry "成功"
+// @Failure 400 {object} serrors.Error "参数无效"
 // @Failure 403 {object} serrors.Error "缺少项目读权限"
 // @Failure 503 {object} serrors.Error "项目权限检查暂不可用"
 // @Router /v1/memories [get]
@@ -176,7 +199,7 @@ func (h *Controller) list(c *core.Context) {
 			limit = n
 		}
 	}
-	entries, err := h.service.List(c.Request.Context(), owner, after, limit)
+	entries, err := h.service.list(c.Request.Context(), owner, after, limit, memory.ScopeKind(c.Query("scopeKind")))
 	if err != nil {
 		apperror.Respond(c, err)
 		return

@@ -1,6 +1,6 @@
 # Agentic Kit 通用 Agent Memory 技术设计
 
-状态：OwnerPrivate、租户级 ActorPrivate 和项目内 ActorProject 已支持人工维护、生效版本历史和显式召回。项目范围的维护和召回使用精确身份与当前项目权限，召回在 Run 接受事务中按受众过滤后冻结材料。当前 HTTP 把 Forge 用户同时用作 owner 和 actor。开放 ProjectShared 还需要可信的共享 owner 和成员维护授权。可选 artifact 归档与固定绑定依赖 artifact-go `v0.5.1`、server-go `v0.13.0`，项目 Pending 操作在后台核验写权限后继续。联调与历史证据见[验证记录](verification.md)。自动提炼、语义检索及版本删除/回收待实施。
+OwnerPrivate、租户级 ActorPrivate、项目内 ActorProject 和 ProjectShared 支持人工维护、生效版本历史、记忆提议和显式召回。项目范围按当前成员权限访问，接受 Run 时冻结选中材料。召回默认使用精确匹配，也可显式启用混合检索。项目 Pending 操作在后台核验写权限后继续。存量库迁移见 [Memory 存量 PostgreSQL 升级](memory-evolution-upgrade.md)，联调与历史证据见[验证记录](verification.md)。
 
 本文替代 2026-10-13 草案中的自建版本表与首期自动提炼方案，沿用 [框架设计 §6.6](refactoring-design.md#66-上下文管线与-memory-基础版) 和 [ADR-0005](adr/0005-context-and-memory-foundation.md) 的范围。版本服务分工见 [ADR-0008](adr/0008-memory-artifact-versions.md)。
 
@@ -24,7 +24,7 @@ flowchart LR
 
 该分工复用版本编号、不可变内容、发布幂等和保护能力，保留 Memory 的领域规则。在线召回不增加远端逐条取版本的调用，也不把网络请求放进接受 Run 的数据库事务。
 
-当前提供人工创建、纠正、停用及恢复、显式召回和冻结、生效版本历史查询，以及配置归档时的后台 Pending 恢复；Fact、Preference、Procedure 通过人工维护入口写入。自动提炼、模型写记忆、候选晋升、技能按需加载和摘要式上下文压缩属于后续设计。未配置 Artifact Endpoint 时使用本地模式，维护和召回可用，但没有远端版本引用，历史列表为空，也不会自动补归档。
+Fact、Preference、Procedure 可通过人工维护入口写入，也可提议创建或更新。批准提议复用同一条归档与生效链路。未配置 Artifact Endpoint 时使用本地模式，维护和召回可用，归档版本列表为空。
 
 ## 2. 已核对的基础与接入前提
 
@@ -34,7 +34,7 @@ flowchart LR
 
 ### 2.2 artifact-go 当前能力
 
-当前适配依赖 artifact-go `v0.5.1` 的 SDK 契约，已接入集合创建与版本发布。下表说明 Memory 的使用方式。
+Memory 使用 artifact-go SDK 创建集合、发布版本和读取固定引用。
 
 | 能力 | 当前契约 | Memory 使用方式 |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ MemoryScope包含owner、actor等业务约束，不能直接等同artifact三元
 
 ProjectShared的存储user不授予其独占的Memory业务权限；创建者离开项目也不改变绑定，其他有权限成员继续通过Memory维护。接入方须能在核验当前维护者权限后承载绑定的归属上下文；不能承载时明确报接入错误，不切换为当前编辑人的user、不新建另一个集合。普通客户端不能直接指定任意ArtifactBinding。owner、agent和输出受众的额外限制仍由Memory检查，artifact不推断这些业务规则。
 
-**SDK与框架依赖。** 当前 go.mod 使用 artifact-go `v0.5.1` 和 server-go `v0.13.0`。仅 `internal/client` 引用 artifact SDK，领域值、durable、builder、worker 和本项目公开 SDK 不暴露其类型。正式依赖验证使用 `GOWORK=off`。
+**SDK 与框架依赖。** 当前 go.mod 使用 artifact-go `v0.5.2` 和 server-go `v0.18.1`。仅 `internal/client` 引用 artifact SDK，领域值、durable、builder、worker 和本项目公开 SDK 不暴露其类型。正式依赖验证使用 `GOWORK=off`。
 
 ### 2.4 artifact-go 接入契约与部署验收
 
@@ -117,9 +117,9 @@ Memory 不再建立保存所有正文的 `memory_version` 表，也不实现另�
 | OwnerPrivate | owner + 已核验的 tenant 和可选 project | 普通聊天中的私人记忆 |
 | ActorPrivate | owner + tenant + actor | 应用中的个人偏好和方法 |
 | ActorProject | owner + tenant + project + actor | 项目中的个人经验 |
-| ProjectShared | owner + tenant + project | 有权限成员维护的项目共享经验 |
+| ProjectShared | owner=`project:<projectID>` + tenant + project，actor 为空 | 有读权限的成员可读，有写权限的成员可维护 |
 
-Owner、tenant、project、actor 均来自服务端核验的身份。相同服务 owner 下不同 actor 不共享私人记忆；agentID 是可选适用限制，不能替代身份键。范围列规范化并加 CHECK，空 actor 不能表达所有用户。`subjectKey` 非空时建立 `UNIQUE(完整MemoryScope, agentID, kind, subjectKey)` 部分唯一索引；空subjectKey不参与该唯一性限制。可选身份列和agentID统一规范为空串并校验，避免NULL绕过约束。同范围同类型允许多个不同主题，同一主题不能创建两个Entry。Entry停用后仍保留主题身份，通过§6.3的显式恢复继续维护原Entry，不必更名或新建。
+Owner、tenant、project、actor 均来自服务端核验的身份。ProjectShared 根据已核验的项目生成业务 owner，使用空 actor 与固定的 `Project` 可见性。相同服务 owner 下不同 actor 的个人记忆各自隔离，agentID 是额外的适用限制。范围列规范化并加 CHECK。`subjectKey` 非空时建立 `UNIQUE(完整MemoryScope, agentID, kind, subjectKey)` 部分唯一索引。可选身份列和 agentID 统一规范为空串并校验。Entry 停用后仍保留主题身份，通过 §6.3 的显式恢复继续维护原 Entry。
 
 首版不提供跨范围复制或分享，也不得原地扩宽旧条目的范围。后续若增加分享，需要同时核验源材料/证据允许的传播范围、目标写入权和显式分享授权；同时拥有两个项目的访问权不能自行扩大源内容的适用范围。`OutputVisibility=Private/Project` 与本次结果的 `OutputAudience` 同时核验：能读个人偏好，不等于可将它写入项目成员共同可见的回复。ProjectShared 固定 Project；其他默认 Private，授权主体明确允许后才能用于项目输出。
 
@@ -225,15 +225,28 @@ Agent 版本不因本设计增加自动开启学习的开关。服务端政策�
 
 沿用框架的同事务 prepare：durable 先处理原请求回放，再锁会话、读取规范事实；当前由 `pkg/durable/prepare.go` 调用注入的 Memory `RecallTx`，从同一个数据库事务读取 Entry 与完整生效投影。它不调用 artifact；迁移到目标 `app/execution/context.go` 属于后续目录重组。
 
-查询先按精确 MemoryScope、Agent 限制、停用和过期状态筛选，并应用各范围的输出可见性规则。召回请求可携带 `RecallFilter{Terms, Tags, MaxEntries, MaxBytes}`；查询文本与显式 Terms 一起按词项规则（ASCII 连续字母数字为一个词项、小写归一，汉字逐字成词项，见 `memory.MatchTerms`）要求全部命中条目的 subjectKey/summary/body；Tags 要求全部出现在 `Conditions.TaskTags`（大小写不敏感）。排序按 revision 降序、ID 升序稳定；默认上限 `DefaultRecallMaxEntries=8`、`DefaultRecallMaxBytes=32KiB`，显式负值关闭对应上限；字节超限跳过该条并继续选择后续更小条目。中文片段与代码标识符使用明确词项规则并有固定验收样例；不宣称语义检索能力，不先引入向量库。
+查询按精确 MemoryScope、Agent 限制、停用和有效期筛选，应用各范围的输出可见性规则。`RecallFilter.Tags` 要求 `Conditions.TaskTags` 全部命中，忽略大小写。`Terms` 匹配 `subjectKey`、摘要和正文，含汉字的条件按连续子串匹配，其他条件拆成词项并要求全部命中。
+
+- `Mode` 省略、为空字符串或为 `exact` 时，查询沿用 `memory.MatchTerms` 的全词项匹配。英文按词匹配，汉字按单字匹配。排序按 revision 降序、ID 升序。
+- `Mode=hybrid` 时，非空查询去除英文停用词和纯由中文虚词组成的检索单元。连续汉字形成二元组，独立的有效汉字保留单字。提取不到有效检索单元时返回空结果。
+- PostgreSQL 使用 `simple` 分词配置从 `search_vector` 计算 `ts_rank_cd`。Create、Update、Restore 同事务写入完整 `search_text` 和加权向量，`subjectKey`、摘要、标签与正文依次为 A、B、C。全文排名最多使用 256 个检索单元，每个最多 2047 字节，向量输入共享 256 KiB 预算。`search_vector` 可为 NULL，此时全文排名为零，词项覆盖率仍从生效内容计算。数据库包含 GIN 索引，当前召回在 `SELECT` 中计算全文排名。
+- 词项通道对三个字段组分别赋权 3、2、1，每个检索单元在同组最多计一次。1–2 个单元要求命中至少一半，3 个以上要求覆盖至少 40% 或命中至少 2 个。通过门槛的条目按两路排名融合，每路贡献为 `1/(60+名次)`。同分按词项得分、revision 降序和 ID 升序排列。
+
+空查询按显式筛选条件及 revision、ID 选择条目。个人和项目共享条目统一排序，再应用 8 条、32 KiB 的默认预算。负值关闭对应上限，字节超限时继续选择后续可放入预算的条目。
 
 一次查询读取引用与内容的一致行；其语句快照是本次选择时点。并发纠正/停用在该时点之后提交，已选结果仍可进入此次 Run；在其之后开始的召回读取新状态。首版不要求对整个记忆集合加锁，也不承诺多条 Entry 属于同一知识发布批次。
 
 将选中条目的完整正文、条件、来源、固定版本引用及顺序映射为 ContextBlock；与策略和预算一起编码到 ContextSnapshot，并与 Session/Run/用户消息/事件原子提交。无匹配保存 Recall/Empty，Off 保存明确关闭；本地读取或投影校验失败使接受事务回滚，不能静默降为 Empty。投影正常时 artifact 暂时离线不影响 Recall，这来自已完成的本地生效契约。
 
-普通聊天使用 OwnerPrivate，按 Forge 验证的租户、项目和当前 owner 查询，受众为 `Private`。租户级应用执行使用 ActorPrivate，受众为 `Private`。项目应用执行使用 ActorProject，受众采用保守的 `Project`，只召回显式标记为 `Project` 的投影。`OutputAudience` 从接受路径传给 `RecallTx`，应用执行与聊天的请求体只有 `memory` 和 `memoryFilter`。应用执行必须核验 `spec.scope.actorID` 等于当前用户。项目聊天和应用执行在回放和接受事务前检查当前项目 `read` 权限，`RecallTx` 核对授权绑定的用户、租户和项目。Off 携带 filter 报 400 Invalid。
+普通聊天从本人的 OwnerPrivate 召回，租户级应用执行从本人的 ActorPrivate 召回，两者的个人检索受众为 `Private`。项目应用执行从本人的 ActorProject 召回标记为 `Project` 的投影。项目内聊天与应用执行默认合并同项目的 ProjectShared 条目，显式设 `IncludeProjectShared=false` 可排除。接受事务前检查当前项目 `read` 权限，`RecallTx` 核对授权绑定的用户、租户和项目。应用执行还必须核验 `spec.scope.actorID` 等于当前用户。Off 携带筛选条件、提交未知模式均返回 400。显式模式进入请求哈希，同键切换模式返回 409。
 
 同键已成功提交且当前请求通过授权时，直接读取原 Run。后续记忆更新、策略变化或 artifact 故障均不触发重新召回。未成功接受的请求可在重试时重新选择，以最终接受的快照为准。
+
+### 7.3 记忆提议与证据
+
+提议通过 `/v1/memory-proposals` 创建及查询，通过 `/{id}/approve` 或 `/{id}/reject` 评审。更新提议保存目标条目和基础 revision，审批和生效时检查修订。个人提议支持 `autoApply`，发起人自动成为审核人。共享提议进入待审，项目读权限成员可提交，写权限成员可批准或驳回，发起人可撤回。批准复用 Memory 操作的归档、CAS 和后台恢复，成功应用后才写入 `Approved`、生效条目 ID 和 revision。
+
+每份提议最多附 10 条证据。服务端按相同租户、项目和提议人校验 Run，ProjectShared 还要求项目受众的 Application Run。证据可引用该 Run 的输出、消息、步骤或事件，摘要由服务端提取并按 UTF-8 边界截断为最多 500 字节。
 
 ### 7.3 每轮模型输入与恢复
 
@@ -295,7 +308,7 @@ Memory.Service 在消费处定义只含实际 artifact 行为的小接口，由 
 
 ## 10. 实施顺序与验收
 
-当前 OwnerPrivate 与 ActorPrivate 维护、版本历史查询、artifact 适配、持久 claim 和 RecallTx 冻结链路已实现；配置包测试与 Helm 默认值、覆盖值渲染已通过。持久化、发布故障、资源生命周期及全仓验证结果以[验证记录](verification.md)为准。以下仍是完整目标的验收清单，包含尚未开放的共享范围，不表示各项已通过。
+持久化、发布故障和资源生命周期的历史验证见[验证记录](verification.md)。验收覆盖从归档授权到 Run 冻结的完整链路。
 
 1. **接入条件。** 先完成§2.4列出的artifact三元数据隔离、集合幂等创建及正式SDK兼容验证。分别改变tenant/project/user验证所有入口；验证Memory适配能使用固定绑定，ProjectShared编辑者变化不改变远端归属。
 2. **人工维护闭环。** 两类本地记录、集合绑定、发布、纠正、停用/恢复及仅生效历史的API/SDK；验证中断与并发下的原键恢复。成功标准是 artifact 存档和本地生效可分别观察、未生效版本不被使用。
@@ -321,7 +334,7 @@ Memory.Service 在消费处定义只含实际 artifact 行为的小接口，由 
 | 预算与材料选择 | 中文/代码标签固定用例、稳定顺序、完整工具链、动态工具输出超限及明确失败 |
 | 历史归属与保留 | 仅Applied的Create/Update/Restore进入列表，Retire/Pending/Rejected排除；猜测未采用versionID返回404；远端离线仍可分页；源正文缺失保留元数据并报不可用 |
 
-在 OrbStack 用隔离数据库和真实 artifact 服务验收 Memory 归档与跨服务故障。API 和 Worker 按变更范围执行 integration、race、vet、build、Swagger 与跨进程接管验证，正式依赖验证使用 `GOWORK=off`。共享范围授权、自动提炼与版本回收待实施。后台 Pending 恢复已通过恢复循环与数据库用例，覆盖 Create/Update/Restore、跳过有效 claim，以及损坏或无 binding 的回执推进。OrbStack 上的 Memory 归档故障恢复仍待验证。
+在 OrbStack 用隔离数据库和真实 artifact 服务验收 Memory 归档与跨服务故障。API 和 Worker 按变更范围执行 integration、race、vet、build、Swagger 与跨进程接管验证，正式依赖验证使用 `GOWORK=off`。自动提炼与版本回收待实施。后台 Pending 恢复已通过恢复循环与数据库用例，覆盖 Create/Update/Restore、跳过有效 claim，以及损坏或无 binding 的回执推进。OrbStack 上的 Memory 归档故障恢复仍待验证。
 
 ## 11. 后续演进边界
 

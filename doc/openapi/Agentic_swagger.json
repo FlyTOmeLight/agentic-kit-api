@@ -1374,6 +1374,18 @@
                         "description": "数量",
                         "name": "limit",
                         "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "OwnerPrivate",
+                            "ActorPrivate",
+                            "ActorProject",
+                            "ProjectShared"
+                        ],
+                        "type": "string",
+                        "description": "作用域",
+                        "name": "scopeKind",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -1384,6 +1396,12 @@
                             "items": {
                                 "$ref": "#/definitions/agenticv1.MemoryEntry"
                             }
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
                         }
                     },
                     "403": {
@@ -1802,6 +1820,363 @@
                     },
                     "503": {
                         "description": "归档版本或依赖不可用",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/memory-proposals": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Memory"
+                ],
+                "summary": "列出可见的记忆提议",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "持久化状态",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "目标范围",
+                        "name": "scopeKind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "目标条目 ID",
+                        "name": "targetEntryID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页数量，默认 50，最大 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "上一页返回的 nextCursor",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/memory.ProposalPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Memory"
+                ],
+                "summary": "提交记忆提议",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "幂等键",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "记忆提议",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.CreateMemoryProposalRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/memory.Proposal"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/memory-proposals/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Memory"
+                ],
+                "summary": "查看记忆提议",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "提议 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/memory.Proposal"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/memory-proposals/{id}/approve": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "项目写权限成员可审批自己的提议。归档暂不可用时可用同一键重试。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Memory"
+                ],
+                "summary": "批准记忆提议",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "提议 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "幂等键",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "审批备注",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.ReviewMemoryProposalRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/memory.Proposal"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/memory-proposals/{id}/reject": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Memory"
+                ],
+                "summary": "驳回或撤回记忆提议",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "提议 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "幂等键",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "驳回或撤回备注",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.ReviewMemoryProposalRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/memory.Proposal"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/errors.Error"
                         }
@@ -3584,6 +3959,32 @@
                 }
             }
         },
+        "agenticv1.CreateMemoryProposalRequest": {
+            "type": "object",
+            "required": [
+                "document"
+            ],
+            "properties": {
+                "autoApply": {
+                    "type": "boolean"
+                },
+                "baseRevision": {
+                    "type": "integer"
+                },
+                "document": {
+                    "$ref": "#/definitions/memory.Document"
+                },
+                "expiresAt": {
+                    "type": "integer"
+                },
+                "rationale": {
+                    "type": "string"
+                },
+                "targetEntryID": {
+                    "type": "string"
+                }
+            }
+        },
         "agenticv1.CreateMemoryRequest": {
             "type": "object",
             "required": [
@@ -3777,11 +4178,25 @@
         "agenticv1.MemoryRecallFilter": {
             "type": "object",
             "properties": {
+                "includeProjectShared": {
+                    "description": "IncludeProjectShared defaults to true for authorized project recall.",
+                    "type": "boolean"
+                },
                 "maxBytes": {
                     "type": "integer"
                 },
                 "maxEntries": {
                     "type": "integer"
+                },
+                "mode": {
+                    "description": "Mode selects exact matching or hybrid ranking. An empty value uses exact matching.",
+                    "type": "string",
+                    "default": "exact",
+                    "enum": [
+                        "",
+                        "exact",
+                        "hybrid"
+                    ]
                 },
                 "tags": {
                     "type": "array",
@@ -3885,6 +4300,14 @@
                 "expectedRevision": {
                     "type": "integer",
                     "minimum": 1
+                }
+            }
+        },
+        "agenticv1.ReviewMemoryProposalRequest": {
+            "type": "object",
+            "properties": {
+                "note": {
+                    "type": "string"
                 }
             }
         },
@@ -4635,6 +5058,82 @@
                 }
             }
         },
+        "memory.Proposal": {
+            "type": "object",
+            "properties": {
+                "actor": {
+                    "type": "string"
+                },
+                "appliedEntryID": {
+                    "type": "string"
+                },
+                "appliedOperationID": {
+                    "type": "string"
+                },
+                "appliedRevision": {
+                    "type": "integer"
+                },
+                "autoApply": {
+                    "type": "boolean"
+                },
+                "baseRevision": {
+                    "type": "integer"
+                },
+                "createdAt": {
+                    "type": "integer"
+                },
+                "document": {
+                    "$ref": "#/definitions/memory.Document"
+                },
+                "expiresAt": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "owner": {
+                    "type": "string"
+                },
+                "rationale": {
+                    "type": "string"
+                },
+                "reviewNote": {
+                    "type": "string"
+                },
+                "reviewedAt": {
+                    "type": "integer"
+                },
+                "reviewedBy": {
+                    "type": "string"
+                },
+                "scope": {
+                    "$ref": "#/definitions/memory.Scope"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "targetEntryID": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "integer"
+                }
+            }
+        },
+        "memory.ProposalPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/memory.Proposal"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                }
+            }
+        },
         "memory.Scope": {
             "type": "object",
             "properties": {
@@ -4669,6 +5168,12 @@
                     "items": {
                         "$ref": "#/definitions/memory.SourceEvidence"
                     }
+                },
+                "proposalID": {
+                    "type": "string"
+                },
+                "proposer": {
+                    "type": "string"
                 }
             }
         },

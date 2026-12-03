@@ -65,6 +65,11 @@ func TestInitCreatesTargetSchemaAndIsRepeatable(t *testing.T) {
 	if !db.Migrator().HasColumn(&table.RunEnvironment{}, "saved_checkpoint") {
 		t.Fatal("workspace checkpoint column missing")
 	}
+	var searchType string
+	if err := db.Raw(`SELECT pg_typeof(search_vector)::text FROM (SELECT (NULL::memory_entry).search_vector) r`).
+		Row().Scan(&searchType); err != nil || searchType != "tsvector" {
+		t.Fatalf("search_vector type = %q, err = %v", searchType, err)
+	}
 	for _, model := range []struct {
 		value   any
 		columns []string
@@ -84,6 +89,8 @@ func TestInitCreatesTargetSchemaAndIsRepeatable(t *testing.T) {
 	}{
 		{table: "sandbox", name: "sandbox_status_check", statuses: []string{"Provisioning", "Active", "Idling", "Idle", "Rebinding", "SaveBlocked", "Releasing", "Destroyed", "Lost"}},
 		{table: "durable_run_environment", name: "durable_run_env_status_check", statuses: []string{"Preparing", "Active", "Idle", "Released", "Lost"}},
+		{table: "memory_proposal", name: "memory_proposal_scope_kind", statuses: []string{"OwnerPrivate", "ActorPrivate", "ActorProject", "ProjectShared"}},
+		{table: "memory_proposal", name: "memory_proposal_status", statuses: []string{"PendingReview", "Applying", "Approved", "Rejected", "Expired"}},
 	} {
 		var definition string
 		if err := db.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
@@ -101,6 +108,7 @@ func TestInitCreatesTargetSchemaAndIsRepeatable(t *testing.T) {
 		{name: "sandbox_owner_request_key", columns: "(owner_id, request_key)", predicate: "WHERE (NOT reusable)"},
 		{name: "sandbox_lease_acquire_unique", columns: "(holder_run_id, holder_run_epoch, acquire_key)", predicate: "WHERE (acquire_key <> ''::text)"},
 		{name: "sandbox_operation_key", columns: "(lease_id, request_key)", predicate: ""},
+		{name: "memory_proposal_tenant_owner_key", columns: "(tenant_id, owner_id, request_key)"},
 	} {
 		var definition string
 		if err := db.Raw(`SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = ?`,
@@ -113,6 +121,26 @@ func TestInitCreatesTargetSchemaAndIsRepeatable(t *testing.T) {
 			!strings.Contains(definition, index.columns) ||
 			(index.predicate != "" && !strings.Contains(definition, index.predicate)) ||
 			(index.predicate == "" && strings.Contains(definition, " WHERE ")) {
+			t.Fatalf("unexpected %s definition: %s", index.name, definition)
+		}
+	}
+	for _, index := range []struct{ name, columns, predicate string }{
+		{name: "memory_entry_project_active", columns: "(tenant_id, project_id, scope_kind)", predicate: "retired_at IS NULL"},
+		{name: "memory_entry_search_vector_gin", columns: "USING gin (search_vector)"},
+		{name: "memory_operation_tenant_entry_revision", columns: "(tenant_id, entry_id, applied_revision)", predicate: "applied_revision IS NOT NULL"},
+		{name: "memory_proposal_project_queue", columns: "(tenant_id, project_id, target_scope_kind, status, created_at DESC, id)"},
+		{name: "memory_proposal_owner_list", columns: "(tenant_id, owner_id, status, created_at DESC, id)"},
+		{name: "memory_proposal_target_entry", columns: "(tenant_id, target_entry_id)", predicate: "target_entry_id <> ''"},
+		{name: "memory_operation_proposal_id", columns: "(proposal_id)", predicate: "proposal_id <> ''"},
+	} {
+		var definition string
+		if err := db.Raw(`SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = ?`,
+			index.name).
+			Row().
+			Scan(&definition); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(definition, index.columns) || !strings.Contains(definition, index.predicate) {
 			t.Fatalf("unexpected %s definition: %s", index.name, definition)
 		}
 	}

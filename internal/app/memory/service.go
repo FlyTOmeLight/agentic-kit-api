@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -26,6 +25,7 @@ import (
 
 const (
 	schemaVersion                  = 1
+	subjectConflictReason          = "SubjectConflict"
 	memoryVersionUnavailableReason = "MemoryVersionUnavailable"
 )
 
@@ -67,8 +67,8 @@ func (s *Service) WithProjectReadCheck(check access.ProjectReadCheck) *Service {
 	return s
 }
 
-// WithProjectWriteCheck requires a current Forge project write grant before
-// ActorProject maintenance. Call it during construction, before serving.
+// WithProjectWriteCheck requires a current Forge grant before project
+// maintenance. Call it during construction, before serving.
 func (s *Service) WithProjectWriteCheck(check access.ProjectWriteCheck) *Service {
 	s.projectWrite = check
 	return s
@@ -84,16 +84,16 @@ func (s *Service) Create(
 	if err := authorizeDocument(ctx, owner, actor, &doc); err != nil {
 		return nil, err
 	}
-	if owner == "" || actor == "" || requestKey == "" {
+	if owner == "" || actor == "" || !validMemoryRequestKey(requestKey) {
 		return nil, memory.ErrInvalid
 	}
-	if err := validateDocument(&doc); err != nil {
+	if err := validateManualDocument(&doc); err != nil {
 		return nil, err
 	}
 	if err := validateWriteScope(doc.Scope, owner, actor); err != nil {
 		return nil, err
 	}
-	if err := s.authorizeProjectWrite(ctx, owner, doc.Scope); err != nil {
+	if err := s.authorizeProjectWrite(ctx, projectWriter(doc.Scope, owner, actor), doc.Scope); err != nil {
 		return nil, err
 	}
 	doc.SchemaVersion = schemaVersion
@@ -118,8 +118,14 @@ func (s *Service) Get(ctx context.Context, owner, id string) (*memory.Entry, err
 	return s.findEntry(ctx, owner, id, scope, true)
 }
 
-// List returns entries owned by the caller, newest first.
+// List returns entries visible to the caller in ID order.
 func (s *Service) List(ctx context.Context, owner, after string, limit int) ([]memory.Entry, error) {
+	return s.list(ctx, owner, after, limit, "")
+}
+
+func (s *Service) list(
+	ctx context.Context, owner, after string, limit int, kind memory.ScopeKind,
+) ([]memory.Entry, error) {
 	scope, err := requireScope(ctx)
 	if err != nil {
 		return nil, err
@@ -127,10 +133,22 @@ func (s *Service) List(ctx context.Context, owner, after string, limit int) ([]m
 	if limit < 1 || limit > 100 {
 		return nil, memory.ErrInvalid
 	}
+	switch kind {
+	case "",
+		memory.ScopeOwnerPrivate,
+		memory.ScopeActorPrivate,
+		memory.ScopeActorProject,
+		memory.ScopeProjectShared:
+	default:
+		return nil, memory.ErrInvalid
+	}
 	if err := s.authorizeProjectRead(ctx, owner, scope); err != nil {
 		return nil, err
 	}
 	q := maintenanceEntries(table.TenantQuery(ctx, s.db), owner, scope, true).Where("id > ?", after)
+	if kind != "" {
+		q = q.Where("scope_kind = ?", kind)
+	}
 	var rows []table.MemoryEntry
 	if err := q.Order("id").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, mapError(err)
@@ -176,16 +194,16 @@ func (s *Service) prepareRevisioned(
 	if err := authorizeDocument(ctx, owner, actor, &doc); err != nil {
 		return nil, err
 	}
-	if owner == "" || actor == "" || requestKey == "" || entryID == "" || expectedRevision < 1 {
+	if owner == "" || actor == "" || !validMemoryRequestKey(requestKey) || entryID == "" || expectedRevision < 1 {
 		return nil, memory.ErrInvalid
 	}
-	if err := validateDocument(&doc); err != nil {
+	if err := validateManualDocument(&doc); err != nil {
 		return nil, err
 	}
 	if err := validateWriteScope(doc.Scope, owner, actor); err != nil {
 		return nil, err
 	}
-	if err := s.authorizeProjectWrite(ctx, owner, doc.Scope); err != nil {
+	if err := s.authorizeProjectWrite(ctx, projectWriter(doc.Scope, owner, actor), doc.Scope); err != nil {
 		return nil, err
 	}
 	doc.SchemaVersion = schemaVersion
@@ -232,13 +250,19 @@ func (s *Service) runContentOperation(
 func (s *Service) prepare(ctx context.Context, op *memory.Operation) (*memory.Entry, bool, error) {
 	var entry *memory.Entry
 	var archived bool
-	var rejected bool
+	var rejection error
 	callbackSucceeded := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row table.MemoryOperation
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(table.MemoryOperationFromDomain(op)).Error; err != nil {
+		proposal, err := lockOperationProposal(tx, op)
+		if err != nil {
 			return err
+		}
+		if proposal == nil {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+				Create(table.MemoryOperationFromDomain(op)).Error; err != nil {
+				return err
+			}
 		}
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("tenant_id = ? AND owner_id = ? AND request_key = ?", op.TenantID, op.OwnerID, op.RequestKey).
@@ -246,23 +270,21 @@ func (s *Service) prepare(ctx context.Context, op *memory.Operation) (*memory.En
 			return err
 		}
 		existing := row.ToDomain()
-		if existing.IntentDigest != op.IntentDigest || existing.ActorID != op.ActorID {
+		if existing.IntentDigest != op.IntentDigest || existing.ActorID != op.ActorID ||
+			existing.ProposalID != op.ProposalID {
 			return memory.ErrConflict
 		}
 		*op = *existing
 		switch existing.Status {
 		case memory.OperationApplied:
-			var err error
 			entry, err = appliedEntry(existing)
-			return err
-		case memory.OperationRejected:
-			if existing.ErrorReason == memoryVersionUnavailableReason {
-				if existing.VersionRef == nil {
-					return memory.ErrUnavailable
-				}
-				return &memory.VersionUnavailableError{Ref: *existing.VersionRef}
+			if err != nil {
+				return err
 			}
-			return memory.ErrConflict
+			return settleProposal(tx, proposal, existing)
+		case memory.OperationRejected:
+			rejection = operationRejection(existing)
+			return settleProposal(tx, proposal, existing)
 		}
 		if row.ArchiveClaim != "" {
 			var active int64
@@ -286,19 +308,26 @@ func (s *Service) prepare(ctx context.Context, op *memory.Operation) (*memory.En
 		if existing.Type != memory.OperationCreate {
 			var entryRow table.MemoryEntry
 			entryQuery := operationEntries(tx.Clauses(clause.Locking{Strength: "UPDATE"}), existing, doc)
-			if err := entryQuery.Take(&entryRow).Error; err != nil {
+			err := entryQuery.Take(&entryRow).Error
+			var reason string
+			switch {
+			case proposal != nil && errors.Is(err, gorm.ErrRecordNotFound):
+				reason = "EntryNotFound"
+			case err != nil:
 				return mapError(err)
-			}
-			target = entryRow.ToDomain()
-			if existing.Binding == nil {
-				if reason := revisionConflict(target, existing, doc); reason != "" {
-					rejected = true
-					if err := markRejected(tx, existing, reason); err != nil {
-						return err
-					}
-					callbackSucceeded = true
-					return nil
+			default:
+				target = entryRow.ToDomain()
+				if proposal != nil || existing.Binding == nil {
+					reason = revisionConflict(target, existing, doc)
 				}
+			}
+			if reason != "" {
+				rejection = memory.ErrConflict
+				if err := markRejected(tx, proposal, existing, reason); err != nil {
+					return err
+				}
+				callbackSucceeded = true
+				return nil
 			}
 		}
 		if s.archive == nil {
@@ -327,8 +356,22 @@ func (s *Service) prepare(ctx context.Context, op *memory.Operation) (*memory.En
 		if existing.Type != memory.OperationCreate && existing.Binding == nil {
 			binding := target.Binding
 			if binding == nil {
-				resolved, err := s.archive.ResolveBinding(target.Scope, existing.ActorID)
+				actor := existing.ActorID
+				if target.Scope.Kind == memory.ScopeProjectShared {
+					actor, err = projectSharedCreator(tx, target)
+					if err != nil {
+						return err
+					}
+				}
+				resolved, err := s.archive.ResolveBinding(target.Scope, actor)
 				if err != nil {
+					if target.Scope.Kind == memory.ScopeProjectShared {
+						return fmt.Errorf(
+							"%w: resolve creator archive binding: %v",
+							memory.ErrUnavailable,
+							err,
+						)
+					}
 					return err
 				}
 				binding = resolved
@@ -374,10 +417,32 @@ func (s *Service) prepare(ctx context.Context, op *memory.Operation) (*memory.En
 		}
 		return nil, false, err
 	}
-	if rejected {
-		return nil, false, memory.ErrConflict
+	if rejection != nil {
+		return nil, false, rejection
 	}
 	return entry, archived, nil
+}
+
+func projectSharedCreator(tx *gorm.DB, entry *memory.Entry) (string, error) {
+	if entry.Source.Actor == "" {
+		return "", fmt.Errorf("%w: shared memory has no source actor", memory.ErrUnavailable)
+	}
+	if entry.Revision == 1 {
+		return entry.Source.Actor, nil
+	}
+	// The projection's source changes on each content revision. A local
+	// entry may already have been edited before its first archive publish.
+	var created table.MemoryOperation
+	if err := tx.Select("actor_id").
+		Where("tenant_id = ? AND entry_id = ? AND status = 'Applied' AND applied_revision = 1 AND op_type = ?",
+			entry.Scope.Tenant, entry.ID, memory.OperationCreate).
+		Take(&created).Error; err != nil {
+		return "", fmt.Errorf("%w: read shared memory creator: %w", memory.ErrUnavailable, err)
+	}
+	if created.ActorID == "" {
+		return "", fmt.Errorf("%w: shared memory has no creator", memory.ErrUnavailable)
+	}
+	return created.ActorID, nil
 }
 
 // Archive performs the remote collection and publish steps for one pending
@@ -421,6 +486,9 @@ func (s *Service) Archive(ctx context.Context, op *memory.Operation) (archived b
 	if err != nil {
 		return false, err
 	}
+	if err := validateStoredDocument(doc); err != nil {
+		return false, err
+	}
 	if doc.Scope.Tenant != op.TenantID {
 		return false, memory.ErrConflict
 	}
@@ -455,11 +523,7 @@ func (s *Service) Archive(ctx context.Context, op *memory.Operation) (archived b
 	if err != nil {
 		var unavailable *memory.VersionUnavailableError
 		if errors.As(err, &unavailable) {
-			if saveErr := s.persistArchiveResult(ctx, op, claim, map[string]any{
-				"version_ref":  mustMarshal(&unavailable.Ref),
-				"status":       string(memory.OperationRejected),
-				"error_reason": memoryVersionUnavailableReason,
-			}); saveErr != nil {
+			if saveErr := s.rejectUnavailableVersion(ctx, op, claim, &unavailable.Ref); saveErr != nil {
 				return false, saveErr
 			}
 			op.VersionRef = &unavailable.Ref
@@ -492,6 +556,62 @@ func (s *Service) persistArchiveResult(
 	return requireUpdated(result)
 }
 
+// rejectUnavailableVersion retains the fixed reference and closes the proposal
+// and operation together before the caller releases the archive claim.
+func (s *Service) rejectUnavailableVersion(
+	ctx context.Context,
+	op *memory.Operation,
+	claim string,
+	ref *memory.VersionRef,
+) error {
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return s.db.WithContext(saveCtx).Transaction(func(tx *gorm.DB) error {
+		proposal, err := lockOperationProposal(tx, op)
+		if err != nil {
+			return err
+		}
+		var row table.MemoryOperation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND tenant_id = ? AND status = ? AND archive_claim = ? AND archive_until > clock_timestamp()",
+				op.ID, op.TenantID, memory.OperationPending, claim).
+			Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return memory.ErrPending
+			}
+			return err
+		}
+		if err := requireUpdated(tx.Model(&row).Where("tenant_id = ?", op.TenantID).
+			Update("version_ref", mustMarshal(ref))); err != nil {
+			return err
+		}
+		return markRejected(tx, proposal, row.ToDomain(), memoryVersionUnavailableReason)
+	})
+}
+
+func (s *Service) rejectForbiddenProposalOperation(ctx context.Context, op *memory.Operation) error {
+	if op == nil || op.ProposalID == "" {
+		return nil
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		proposal, err := lockOperationProposal(tx, op)
+		if err != nil {
+			return err
+		}
+		var row table.MemoryOperation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND tenant_id = ?", op.ID, op.TenantID).
+			Take(&row).Error; err != nil {
+			return err
+		}
+		current := row.ToDomain()
+		if current.Status != memory.OperationPending {
+			return settleProposal(tx, proposal, current)
+		}
+		return markRejected(tx, proposal, current, reviewerForbiddenReason)
+	})
+}
+
 // activate applies the archived version to the entry projection in one
 // transaction. A concurrent winner ends this operation as a conflict; the
 // archived version stays unadopted and never becomes active.
@@ -500,15 +620,22 @@ func (s *Service) activate(
 	op *memory.Operation,
 	doc *memory.Document,
 ) (*memory.Entry, error) {
-	if err := s.checkProjectWrite(ctx, op.OwnerID, access.Scope{
+	if err := validateStoredDocument(doc); err != nil {
+		return nil, err
+	}
+	if err := s.checkProjectWrite(ctx, operationWriter(doc.Scope, op), access.Scope{
 		TenantID: op.TenantID, ProjectID: doc.Scope.Project,
 	}); err != nil {
 		return nil, err
 	}
 	var entry *memory.Entry
-	var rejected bool
+	var rejection error
 	callbackSucceeded := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		proposal, err := lockOperationProposal(tx, op)
+		if err != nil {
+			return err
+		}
 		var opRow table.MemoryOperation
 		if err := table.TenantQuery(ctx, tx.Clauses(clause.Locking{Strength: "UPDATE"})).
 			Where("id = ? AND tenant_id = ?", op.ID, op.TenantID).
@@ -519,17 +646,18 @@ func (s *Service) activate(
 		if current.Status == memory.OperationApplied {
 			var err error
 			entry, err = appliedEntry(current)
-			callbackSucceeded = err == nil
-			return err
+			if err != nil {
+				return err
+			}
+			if err := settleProposal(tx, proposal, current); err != nil {
+				return err
+			}
+			callbackSucceeded = true
+			return nil
 		}
 		if current.Status == memory.OperationRejected {
-			if current.ErrorReason == memoryVersionUnavailableReason {
-				if current.VersionRef == nil {
-					return memory.ErrUnavailable
-				}
-				return &memory.VersionUnavailableError{Ref: *current.VersionRef}
-			}
-			return memory.ErrConflict
+			rejection = operationRejection(current)
+			return settleProposal(tx, proposal, current)
 		}
 		if current.Status != memory.OperationPending || current.VersionRef == nil && s.archive != nil {
 			return memory.ErrPending
@@ -542,44 +670,57 @@ func (s *Service) activate(
 		}
 		ref := current.VersionRef
 		now := time.Now().Unix()
+		entry = entryFromDocument(doc, current.OwnerID)
+		entry.Binding = current.Binding
+		entry.ActiveVersionRef = ref
+		searchText, searchVector := searchProjection(entry)
 		switch current.Type {
 		case memory.OperationCreate:
-			entry = entryFromDocument(doc, current.OwnerID)
-			entry.Binding = current.Binding
-			entry.ActiveVersionRef = ref
+			projected := table.MemoryEntryFromDomain(entry)
+			projected.SearchText = searchText
 			result := tx.Clauses(clause.OnConflict{DoNothing: true}).
-				Create(table.MemoryEntryFromDomain(entry))
+				Create(projected)
 			if result.Error != nil {
 				return result.Error
 			}
 			if result.RowsAffected != 1 {
-				rejected = true
-				if err := markRejected(tx, current, "SubjectConflict"); err != nil {
+				rejection = memory.ErrSubjectConflict
+				if err := markRejected(tx, proposal, current, subjectConflictReason); err != nil {
 					return err
 				}
 				callbackSucceeded = true
 				return nil
+			}
+			if err := requireUpdated(tx.Model(&table.MemoryEntry{}).
+				Where("tenant_id = ? AND id = ?", current.TenantID, entry.ID).
+				UpdateColumn("search_vector", searchVector)); err != nil {
+				return err
 			}
 		case memory.OperationUpdate, memory.OperationRestore:
 			var row table.MemoryEntry
 			entryQuery := operationEntries(tx.Clauses(clause.Locking{Strength: "UPDATE"}), current, doc)
 			if err := entryQuery.Take(&row).Error; err != nil {
+				if proposal != nil && errors.Is(err, gorm.ErrRecordNotFound) {
+					rejection = memory.ErrConflict
+					if err := markRejected(tx, proposal, current, "EntryNotFound"); err != nil {
+						return err
+					}
+					callbackSucceeded = true
+					return nil
+				}
 				return mapError(err)
 			}
 			existing := row.ToDomain()
 			if reason := revisionConflict(existing, current, doc); reason != "" {
-				rejected = true
-				if err := markRejected(tx, current, reason); err != nil {
+				rejection = memory.ErrConflict
+				if err := markRejected(tx, proposal, current, reason); err != nil {
 					return err
 				}
 				callbackSucceeded = true
 				return nil
 			}
-			entry = entryFromDocument(doc, current.OwnerID)
 			entry.ID = row.ID
 			entry.Revision = row.Revision + 1
-			entry.Binding = current.Binding
-			entry.ActiveVersionRef = ref
 			if current.Type == memory.OperationRestore {
 				entry.RetiredAt = nil
 			} else {
@@ -590,6 +731,8 @@ func (s *Service) activate(
 				Where("tenant_id = ? AND id = ? AND revision = ?", current.TenantID, row.ID, current.ExpectedRevision).
 				Updates(map[string]any{
 					"summary":            projected.Summary,
+					"search_text":        searchText,
+					"search_vector":      searchVector,
 					"body":               projected.Body,
 					"conditions":         projected.Conditions,
 					"source":             projected.Source,
@@ -617,6 +760,11 @@ func (s *Service) activate(
 			Updates(updates)); err != nil {
 			return err
 		}
+		current.Status = memory.OperationApplied
+		current.AppliedRevision = &entry.Revision
+		if err := settleProposal(tx, proposal, current); err != nil {
+			return err
+		}
 		callbackSucceeded = true
 		return nil
 	})
@@ -626,8 +774,8 @@ func (s *Service) activate(
 		}
 		return nil, err
 	}
-	if rejected {
-		return nil, memory.ErrConflict
+	if rejection != nil {
+		return nil, rejection
 	}
 	return entry, nil
 }
@@ -662,29 +810,45 @@ func (s *Service) resolveCommittedOperation(
 		}
 		return entry, nil
 	case memory.OperationRejected:
-		if stored.ErrorReason == memoryVersionUnavailableReason {
-			if stored.VersionRef == nil {
-				return nil, errors.Join(memory.ErrOperationOutcomeUnknown, commitErr)
-			}
-			return nil, &memory.VersionUnavailableError{Ref: *stored.VersionRef}
+		if stored.ErrorReason == memoryVersionUnavailableReason && stored.VersionRef == nil {
+			return nil, errors.Join(memory.ErrOperationOutcomeUnknown, commitErr)
 		}
-		return nil, memory.ErrConflict
+		return nil, operationRejection(stored)
 	default:
 		return nil, errors.Join(memory.ErrOperationOutcomeUnknown, commitErr)
+	}
+}
+
+func operationRejection(op *memory.Operation) error {
+	switch op.ErrorReason {
+	case subjectConflictReason:
+		return memory.ErrSubjectConflict
+	case memoryVersionUnavailableReason:
+		if op.VersionRef == nil {
+			return memory.ErrUnavailable
+		}
+		return &memory.VersionUnavailableError{Ref: *op.VersionRef}
+	default:
+		return memory.ErrConflict
 	}
 }
 
 // markRejected persists the rejection inside the caller's transaction so the
 // durable receipt records why the operation lost. The transaction commits
 // with the rejected receipt; the caller surfaces ErrConflict after commit.
-func markRejected(tx *gorm.DB, op *memory.Operation, reason string) error {
+func markRejected(tx *gorm.DB, proposal *table.MemoryProposal, op *memory.Operation, reason string) error {
 	updates := map[string]any{
 		"status":       string(memory.OperationRejected),
 		"error_reason": reason,
 	}
-	return requireUpdated(tx.Model(&table.MemoryOperation{}).
+	if err := requireUpdated(tx.Model(&table.MemoryOperation{}).
 		Where("id = ? AND tenant_id = ? AND status = ?", op.ID, op.TenantID, string(memory.OperationPending)).
-		Updates(updates))
+		Updates(updates)); err != nil {
+		return err
+	}
+	op.Status = memory.OperationRejected
+	op.ErrorReason = reason
+	return settleProposal(tx, proposal, op)
 }
 
 // Retire disables an active entry in one local transaction.
@@ -697,7 +861,7 @@ func (s *Service) Retire(
 	if err != nil {
 		return nil, err
 	}
-	if owner == "" || actor == "" || requestKey == "" || entryID == "" || expectedRevision < 1 {
+	if owner == "" || actor == "" || !validMemoryRequestKey(requestKey) || entryID == "" || expectedRevision < 1 {
 		return nil, memory.ErrInvalid
 	}
 	if scope.ProjectID != "" {
@@ -705,7 +869,11 @@ func (s *Service) Retire(
 		if err != nil {
 			return nil, err
 		}
-		if err := s.authorizeProjectWrite(ctx, owner, entry.Scope); err != nil {
+		if err := s.authorizeProjectWrite(
+			ctx,
+			projectWriter(entry.Scope, owner, actor),
+			entry.Scope,
+		); err != nil {
 			return nil, err
 		}
 	}
@@ -753,7 +921,7 @@ func (s *Service) Retire(
 		entry = row.ToDomain()
 		if entry.RetiredAt != nil {
 			rejected = true
-			if err := markRejected(tx, op, "EntryRetired"); err != nil {
+			if err := markRejected(tx, nil, op, "EntryRetired"); err != nil {
 				return err
 			}
 			callbackSucceeded = true
@@ -761,7 +929,7 @@ func (s *Service) Retire(
 		}
 		if entry.Revision != expectedRevision {
 			rejected = true
-			if err := markRejected(tx, op, "RevisionConflict"); err != nil {
+			if err := markRejected(tx, nil, op, "RevisionConflict"); err != nil {
 				return err
 			}
 			callbackSucceeded = true
@@ -814,7 +982,7 @@ func (s *Service) RecallTx(
 	query string,
 	filter memory.RecallFilter,
 ) ([]memory.Entry, error) {
-	if scope.Owner == "" {
+	if scope.Owner == "" || !filter.ValidMode() {
 		return nil, memory.ErrInvalid
 	}
 	request, verified := access.FromContext(ctx)
@@ -822,15 +990,17 @@ func (s *Service) RecallTx(
 		(request.TenantID == "" || request.TenantID != scope.Tenant || request.ProjectID != scope.Project) {
 		return nil, memory.ErrForbidden
 	}
-	var rows []table.MemoryEntry
-	q := table.TenantQuery(ctx, tx).Where(
-		"owner_id = ? AND scope_kind = ? AND tenant_id = ? AND project_id = ? AND actor_id = ? AND retired_at IS NULL",
-		scope.Owner, string(scope.Kind), scope.Tenant, scope.Project, scope.Actor,
-	)
+	if audience != memory.AudienceProject && audience != memory.AudiencePrivate {
+		return nil, memory.ErrForbidden
+	}
+	projectRead := verified && scope.Project != "" && access.HasProjectRead(ctx, scope.Owner, request)
+	visibility := []memory.OutputVisibility{memory.OutputProject}
+	if audience == memory.AudiencePrivate {
+		visibility = append(visibility, memory.OutputPrivate)
+	}
 	switch scope.Kind {
 	case memory.ScopeOwnerPrivate:
-		if scope.Actor != "" || audience != memory.AudiencePrivate ||
-			(scope.Project != "" && (!verified || !access.HasProjectRead(ctx, scope.Owner, request))) {
+		if scope.Actor != "" || audience != memory.AudiencePrivate || (scope.Project != "" && !projectRead) {
 			return nil, memory.ErrForbidden
 		}
 	case memory.ScopeActorPrivate:
@@ -838,83 +1008,66 @@ func (s *Service) RecallTx(
 			audience != memory.AudiencePrivate {
 			return nil, memory.ErrForbidden
 		}
-		q = q.Where("output_visibility = ?", memory.OutputPrivate)
+		visibility = []memory.OutputVisibility{memory.OutputPrivate}
 	case memory.ScopeActorProject:
-		if !verified || scope.Project == "" || scope.Actor != scope.Owner ||
-			!access.HasProjectRead(ctx, scope.Owner, request) {
+		if scope.Actor != scope.Owner || !projectRead {
+			return nil, memory.ErrForbidden
+		}
+	case memory.ScopeProjectShared:
+		// The synthetic owner is a storage key. The context grant identifies
+		// the authenticated member who requested the direct shared recall.
+		_, granted := access.ProjectReadUser(ctx, request)
+		if !verified || !granted || scope.Project == "" || scope.Actor != "" ||
+			scope.Owner != memory.ProjectSharedOwner(scope.Project) {
 			return nil, memory.ErrForbidden
 		}
 	default:
 		return nil, memory.ErrForbidden
 	}
-	switch audience {
-	case memory.AudienceProject:
-		q = q.Where("output_visibility = ?", memory.OutputProject)
-	case memory.AudiencePrivate:
-		q = q.Where(
-			"output_visibility IN ?",
-			[]memory.OutputVisibility{memory.OutputPrivate, memory.OutputProject},
+	var units []string
+	if filter.Mode == memory.RecallModeHybrid && query != "" {
+		units = memory.ExtractQueryUnits(query)
+		if len(units) == 0 {
+			return []memory.Entry{}, nil
+		}
+	}
+	includeShared := filter.IncludeProjectShared == nil || *filter.IncludeProjectShared
+	base := table.TenantQuery(ctx, tx).Model(&table.MemoryEntry{}).
+		Select("memory_entry.*").
+		Where("tenant_id = ? AND project_id = ? AND retired_at IS NULL",
+			scope.Tenant, scope.Project).
+		Where("valid_until IS NULL OR valid_until >= ?", time.Now().Unix())
+	if tsQuery := recallTSQuery(units); tsQuery != "" {
+		base = base.Select(
+			"memory_entry.*, COALESCE(ts_rank_cd(search_vector, to_tsquery('simple', ?)), 0) AS fts_rank",
+			tsQuery,
 		)
-	default:
-		return nil, memory.ErrForbidden
 	}
-	if agentID != "" {
-		q = q.Where("agent_id = ? OR agent_id = ''", agentID)
+	if agentID == "" {
+		base = base.Where("agent_id = ''")
 	} else {
-		q = q.Where("agent_id = ''")
+		base = base.Where("agent_id IN ?", []string{agentID, ""})
 	}
-	if err := q.Order("id").Find(&rows).Error; err != nil {
-		return nil, mapError(err)
-	}
-	entries := make([]memory.Entry, 0, len(rows))
-	for i := range rows {
-		entry := rows[i].ToDomain()
-		if entry.ValidUntil != nil && *entry.ValidUntil < time.Now().Unix() {
-			continue
+	var rows []recallRow
+	var shared []recallRow
+	if scope.Kind != memory.ScopeProjectShared {
+		if err := base.Session(&gorm.Session{}).
+			Where("owner_id = ? AND scope_kind = ? AND actor_id = ? AND output_visibility IN ?",
+				scope.Owner, scope.Kind, scope.Actor, visibility).
+			Find(&rows).Error; err != nil {
+			return nil, mapError(err)
 		}
-		entries = append(entries, *entry)
 	}
-	return selectEntries(entries, query, filter), nil
-}
-
-// selectEntries applies tag and term matching, stable ordering and the
-// entry/byte bounds of one recall. The query text is tokenized and every
-// query term plus every explicit filter term must appear in the entry text;
-// an empty query without explicit terms matches every active entry in scope.
-func selectEntries(entries []memory.Entry, query string, filter memory.RecallFilter) []memory.Entry {
-	terms := append(memory.MatchTerms(query), filter.Terms...)
-	maxEntries := filter.MaxEntries
-	if maxEntries == 0 {
-		maxEntries = memory.DefaultRecallMaxEntries
+	if includeShared && (projectRead || scope.Kind == memory.ScopeProjectShared) {
+		if err := base.Session(&gorm.Session{}).
+			Where("owner_id = ? AND scope_kind = ? AND actor_id = '' AND output_visibility = ?",
+				memory.ProjectSharedOwner(scope.Project),
+				memory.ScopeProjectShared, memory.OutputProject).
+			Find(&shared).Error; err != nil {
+			return nil, mapError(err)
+		}
 	}
-	maxBytes := filter.MaxBytes
-	if maxBytes == 0 {
-		maxBytes = memory.DefaultRecallMaxBytes
-	}
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].Revision != entries[j].Revision {
-			return entries[i].Revision > entries[j].Revision
-		}
-		return entries[i].ID < entries[j].ID
-	})
-	selected := make([]memory.Entry, 0, len(entries))
-	bytes := 0
-	for i := range entries {
-		entry := &entries[i]
-		if !entry.Matches(terms, filter.Tags) {
-			continue
-		}
-		if maxEntries >= 0 && len(selected) >= maxEntries {
-			break
-		}
-		size := entry.MaterialBytes()
-		if maxBytes >= 0 && bytes+size > maxBytes {
-			continue
-		}
-		selected = append(selected, *entry)
-		bytes += size
-	}
-	return selected
+	return selectEntries(append(rows, shared...), query, units, filter), nil
 }
 
 func requireScope(ctx context.Context) (access.Scope, error) {
@@ -933,23 +1086,64 @@ func authorizeDocument(ctx context.Context, owner, actor string, doc *memory.Doc
 	if doc.Scope.Tenant != scope.TenantID || doc.Scope.Project != scope.ProjectID {
 		return memory.ErrForbidden
 	}
-	if doc.Scope.Kind == memory.ScopeActorPrivate {
+	switch doc.Scope.Kind {
+	case memory.ScopeActorPrivate:
 		if scope.ProjectID != "" || actor != owner || (doc.Scope.Actor != "" && doc.Scope.Actor != actor) {
 			return memory.ErrForbidden
 		}
 		doc.Scope.Actor = actor
-	}
-	if doc.Scope.Kind == memory.ScopeActorProject {
+	case memory.ScopeActorProject:
 		if scope.ProjectID == "" || actor != owner || (doc.Scope.Actor != "" && doc.Scope.Actor != actor) {
 			return memory.ErrForbidden
 		}
 		doc.Scope.Actor = actor
+	case memory.ScopeProjectShared:
+		if scope.ProjectID == "" || doc.Scope.Actor != "" {
+			return memory.ErrForbidden
+		}
+		if doc.OutputVisibility == "" {
+			doc.OutputVisibility = memory.OutputProject
+		}
 	}
-	doc.Scope.Owner = owner
+	doc.Scope.Owner = entryOwner(doc.Scope, owner)
 	return nil
 }
 
-func validateDocument(doc *memory.Document) error {
+const proposalRequestPrefix = "proposal:"
+
+func validMemoryRequestKey(key string) bool {
+	return key != "" && !strings.HasPrefix(key, proposalRequestPrefix)
+}
+
+func validateManualDocument(doc *memory.Document) error {
+	if doc.Source.Class != memory.SourceHumanConfirmed || len(doc.Source.Evidence) != 0 ||
+		doc.Source.Proposer != "" || doc.Source.ProposalID != "" {
+		return memory.ErrInvalid
+	}
+	return validateDocumentContent(doc)
+}
+
+func validateStoredDocument(doc *memory.Document) error {
+	switch doc.Source.Class {
+	case memory.SourceHumanConfirmed:
+		return validateManualDocument(doc)
+	case memory.SourceProposal:
+		if doc.Source.Proposer == "" || doc.Source.ProposalID == "" ||
+			len(doc.Source.Evidence) > maxProposalEvidence {
+			return memory.ErrInvalid
+		}
+		for _, ref := range doc.Source.Evidence {
+			if !validEvidenceReference(ref) || len(ref.Summary) > maxEvidenceSummary {
+				return memory.ErrInvalid
+			}
+		}
+		return validateDocumentContent(doc)
+	default:
+		return memory.ErrInvalid
+	}
+}
+
+func validateDocumentContent(doc *memory.Document) error {
 	if doc.Kind != memory.KindFact && doc.Kind != memory.KindPreference && doc.Kind != memory.KindProcedure {
 		return memory.ErrInvalid
 	}
@@ -971,17 +1165,21 @@ func validateDocument(doc *memory.Document) error {
 	if doc.Scope.Kind == memory.ScopeActorPrivate && doc.OutputVisibility != memory.OutputPrivate {
 		return memory.ErrInvalid
 	}
-	if doc.Source.Class != memory.SourceHumanConfirmed {
-		return memory.ErrInvalid
-	}
-	if len(doc.Source.Evidence) != 0 {
+	if doc.Scope.Kind == memory.ScopeProjectShared && doc.OutputVisibility != memory.OutputProject {
 		return memory.ErrInvalid
 	}
 	return nil
 }
 
+func entryOwner(scope memory.Scope, caller string) string {
+	if scope.Kind == memory.ScopeProjectShared {
+		return memory.ProjectSharedOwner(scope.Project)
+	}
+	return caller
+}
+
 func validateWriteScope(scope memory.Scope, owner, actor string) error {
-	if scope.Owner == owner {
+	if scope.Owner == entryOwner(scope, owner) {
 		switch scope.Kind {
 		case memory.ScopeOwnerPrivate:
 			if scope.Actor == "" {
@@ -996,9 +1194,20 @@ func validateWriteScope(scope memory.Scope, owner, actor string) error {
 				scope.Tenant != "" && scope.Project != "" {
 				return nil
 			}
+		case memory.ScopeProjectShared:
+			if scope.Tenant != "" && scope.Project != "" && scope.Actor == "" && actor != "" {
+				return nil
+			}
 		}
 	}
 	return memory.ErrInvalid
+}
+
+func projectWriter(scope memory.Scope, owner, actor string) string {
+	if scope.Kind == memory.ScopeProjectShared && actor != "" {
+		return actor
+	}
+	return owner
 }
 
 func (s *Service) authorizeProjectWrite(
@@ -1069,18 +1278,18 @@ func operationEntries(tx *gorm.DB, op *memory.Operation, doc *memory.Document) *
 }
 
 func maintenanceEntries(tx *gorm.DB, owner string, scope access.Scope, actorOwned bool) *gorm.DB {
-	query := tx.Where("owner_id = ? AND project_id = ?", owner, scope.ProjectID)
-	if !actorOwned {
-		return query.Where("scope_kind = ? AND actor_id = ''", memory.ScopeOwnerPrivate)
-	}
+	identities := [][]any{{owner, memory.ScopeOwnerPrivate, ""}}
 	actorKind := memory.ScopeActorPrivate
 	if scope.ProjectID != "" {
 		actorKind = memory.ScopeActorProject
+		identities = append(identities, []any{
+			memory.ProjectSharedOwner(scope.ProjectID), memory.ScopeProjectShared, "",
+		})
 	}
-	return query.Where(
-		"((scope_kind = ? AND actor_id = '') OR (scope_kind = ? AND actor_id = ?))",
-		memory.ScopeOwnerPrivate, actorKind, owner,
-	)
+	if actorOwned {
+		identities = append(identities, []any{owner, actorKind, owner})
+	}
+	return tx.Where("project_id = ? AND (owner_id, scope_kind, actor_id) IN ?", scope.ProjectID, identities)
 }
 
 func revisionConflict(entry *memory.Entry, op *memory.Operation, doc *memory.Document) string {
@@ -1139,7 +1348,7 @@ func documentFromEntry(entry *memory.Entry) *memory.Document {
 
 func entryFromDocument(doc *memory.Document, owner string) *memory.Entry {
 	scope := doc.Scope
-	scope.Owner = owner
+	scope.Owner = entryOwner(scope, owner)
 	return &memory.Entry{
 		ID:               doc.EntryID,
 		Scope:            scope,

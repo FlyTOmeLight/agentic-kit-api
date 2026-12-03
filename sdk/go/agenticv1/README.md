@@ -33,7 +33,15 @@ Run 因模型或摘要消费未知进入 Blocked 后，人工可调用 `client.R
 
 ## Memory
 
-`Client.Memories` 提供 Memory 的 Create、Get、List、Update、Retire、ListVersions 和 GetVersion，支持 OwnerPrivate、租户级 ActorPrivate 和项目内 ActorProject。ActorPrivate 使用租户级身份，ActorProject 使用项目级身份（`x-forge-project-id`）。文档的 actor 可留空或填写当前用户。项目级读取需要项目 `read` 权限，变更需要项目 `write` 权限。ActorProject 默认 `Private`，项目应用执行只召回标为 `Project` 的条目。`UpdateMemoryRequest.Restore=false` 或省略字段时更新活跃条目，`Restore=true` 时恢复停用条目；两种操作都需要当前 `ExpectedRevision` 和完整 `Document`。
+`Client.Memories` 提供 Create、Get、List、Update、Retire、ListVersions 和 GetVersion，支持 OwnerPrivate、租户级 ActorPrivate、项目内 ActorProject 和 ProjectShared。ActorPrivate 使用租户级身份，ActorProject 和 ProjectShared 使用项目级身份（`x-forge-project-id`）。ActorPrivate 和 ActorProject 的 `scope.actor` 可留空或填写当前用户。ProjectShared 的 `scope.actor` 须留空，服务端将 `scope.owner` 设为 `project:<projectID>`，`outputVisibility` 固定为 `Project`。项目级读取需要 `read` 权限，变更需要 `write` 权限。有写权限的项目成员可以维护同一个 ProjectShared 条目，同键重试按调用者隔离。并发创建同主题的 ProjectShared 条目时，未获胜的请求收到 409 `SubjectConflict`。
+
+使用 `ListMemoriesOptions.ScopeKind` 可按作用域筛选。`UpdateMemoryRequest.Restore` 为 `false` 或省略时更新活跃条目，为 `true` 时恢复停用条目。两种操作都需要当前 `ExpectedRevision` 和完整 `Document`。
+
+项目内的聊天和应用执行使用 `Recall` 时，默认合并 ProjectShared 条目并共用 `MaxEntries` 和 `MaxBytes`。将 `MemoryRecallFilter.IncludeProjectShared` 指向 `false` 可排除共享条目。ActorProject 的 `outputVisibility` 默认为 `Private`，项目应用执行只召回标为 `Project` 的条目。
+
+`MemoryRecallFilter.Mode` 留空或设为 `"exact"` 时，查询要求原有词项全部命中。设为 `"hybrid"` 会融合 PostgreSQL 全文排名与英文词项、中文二元组的加权覆盖率。两种模式都要求 `Tags` 和 `Terms` 全部匹配，含汉字的 `Terms` 条件按连续子串匹配。未知模式或 `Off` 携带召回条件时返回 400。同一幂等键变更 `Mode` 返回 409，包括从省略改成显式 `"exact"`。
+
+已部署的数据库按 [Memory 存量 PostgreSQL 升级](../../../docs/memory-evolution-upgrade.md) 迁移。
 
 ```go
 restored, err := client.Memories.Update(ctx, entry.ID, &sdk.UpdateMemoryRequest{
@@ -55,6 +63,15 @@ Update 和 Restore 的 revision 不匹配、恢复活跃条目、更新停用条
 
 `ListVersions` 使用 `ListMemoryVersionsOptions` 的 `AfterRevision` 和 `Limit` 分页；下一页游标取响应的 `NextAfterRevision`，为零表示结束。`GetVersion` 只读取该条目曾生效的归档版本。列表不访问 artifact；未配置归档时列表为空。详情的正文缺失返回 `MemoryVersionUnavailable`。
 
+### 记忆提议
+
+`client.MemoryProposals` 提供 `Create`、`Get`、`List`、`Approve` 和 `Reject`。创建候选时提交完整文档。更新已有条目还需提交 `TargetEntryID` 和 `BaseRevision`。审批时如果条目已变更或停用，提议转为 `Rejected` 并返回 409。
+
+- 个人范围可设置 `AutoApply: true`，发起人与审核人均为当前用户。`ProjectShared` 总是进入 `PendingReview`，项目读权限成员可提交、查看，项目写权限成员可审批，包括审批自己的提议。提议人可用 `Reject` 撤回待审提议。
+- `PendingReview` 和 `Applying` 的文档尚未进入召回。归档暂不可用时写请求可能返回 503，此时用原幂等键重试操作，后台也会恢复已受理的操作。操作生效后，提议为 `Approved`，`AppliedEntryID` 和 `AppliedRevision` 指向生效条目。待审提议在评审时若已过期，会转为 `Expired` 并返回 409。
+- 创建与评审必须发送 `Idempotency-Key`，`proposal:` 是服务端保留前缀。`List` 支持 `Status`、`ScopeKind`、`TargetEntryID` 和 `Limit`，分页时将 `NextCursor` 传入下一次 `List` 的 `Cursor`。
+- `Document.Source.Evidence` 最多 10 条。每条必须引用提议人自己的同租户、同项目 Run。共享提议只接受项目受众的 Application Run。每条可选填一个子引用，`MessageID` 用 `<sessionID>:<seq>` 或 `<seq>`，`StepID` 用步骤 ID，`EventID` 用 `<runID>:<seq>` 或 `<seq>`。服务端提取摘要并按 UTF-8 边界截断至最多 500 字节。
+
 `NewClient` 的第三个参数可以传自定义 `*http.Client`，用于连接池、TLS 和超时设置。SDK 复用 server-go 客户端，以 Resty v3 执行请求并禁用重定向。标准 HTTP Transport 被克隆，不修改原 client；普通 JSON 默认 20 秒超时，传入 HTTP Client 的正超时值会覆盖此默认值。调用方在请求与流结束后调用 client.Close()。Client 可以并发复用。
 
 非 2xx 响应返回 `*github.com/FlyTOmeLight/server-go/errors.Error`，包含 HTTP 状态 `Status`、框架错误编号 `StatusCode`、`Code`、`Message` 和 `RequestID`，可用 `errors.As(err, &apiErr)` 判断。网络错误和 context 取消保留原错误链，可用 `errors.Is` 判断。
@@ -71,7 +88,7 @@ Update 和 Restore 的 revision 不匹配、恢复活跃条目、更新停用条
 
 ## 接口与依赖注入
 
-`Client.Agents`、`Client.Sessions`、`Client.Runs`、`Client.Memories` 分别是 `AgentAPI`、`SessionAPI`、`RunAPI`、`MemoryAPI` 接口。业务实现和 server-go SDK（Resty v3）客户端均不导出。调用方可以只接收所需的业务接口，例如：
+`Client.Agents`、`Client.Sessions`、`Client.Runs`、`Client.Memories`、`Client.MemoryProposals` 分别是 `AgentAPI`、`SessionAPI`、`RunAPI`、`MemoryAPI`、`MemoryProposalAPI` 接口。业务实现和 server-go SDK（Resty v3）客户端均不导出。调用方可以只接收所需的业务接口，例如：
 
 ```go
 type Conversation struct {

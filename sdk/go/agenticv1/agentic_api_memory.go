@@ -34,4 +34,5 @@ type RetireMemoryRequest struct {
 
 type ListMemoriesOptions struct {
 	PageOptions
+	ScopeKind memory.ScopeKind `json:"-" form:"scopeKind"`
 }

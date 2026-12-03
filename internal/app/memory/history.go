@@ -16,8 +16,8 @@ type versionReader interface {
 
 func historyQuery(db *gorm.DB, entry *memory.Entry) *gorm.DB {
 	return db.Model(&table.MemoryOperation{}).
-		Where("tenant_id = ? AND owner_id = ? AND entry_id = ? AND status = ? AND op_type IN ?",
-			entry.Scope.Tenant, entry.Scope.Owner, entry.ID, string(memory.OperationApplied),
+		Where("tenant_id = ? AND entry_id = ? AND status = 'Applied' AND op_type IN ?",
+			entry.Scope.Tenant, entry.ID,
 			[]string{
 				string(memory.OperationCreate),
 				string(memory.OperationUpdate),
@@ -117,7 +117,7 @@ func (s *Service) GetVersion(ctx context.Context, owner, id, versionID string) (
 	}
 	if doc == nil || doc.EntryID != entry.ID || doc.Scope != entry.Scope ||
 		doc.AgentID != entry.AgentID || doc.Kind != entry.Kind || doc.SubjectKey != entry.SubjectKey ||
-		doc.SchemaVersion != schemaVersion || validateDocument(doc) != nil {
+		doc.SchemaVersion != schemaVersion || validateStoredDocument(doc) != nil {
 		return nil, fmt.Errorf("%w: archived document identity or content is invalid", memory.ErrUnavailable)
 	}
 	return &memory.Version{

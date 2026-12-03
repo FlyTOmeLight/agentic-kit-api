@@ -20,6 +20,8 @@ type MemoryEntry struct {
 	Kind             string          `gorm:"type:text;not null;check:memory_entry_kind,kind IN ('Fact','Preference','Procedure')"`
 	SubjectKey       string          `gorm:"type:text;not null;default:''"`
 	Summary          string          `gorm:"type:text;not null"`
+	SearchText       string          `gorm:"type:text;not null;default:''"`
+	SearchVector     *string         `gorm:"type:tsvector;<-:update"`
 	Body             json.RawMessage `gorm:"serializer:json;type:jsonb;not null"`
 	Conditions       json.RawMessage `gorm:"serializer:json;type:jsonb;not null;default:'{}'"`
 	OutputVisibility string          `gorm:"type:text;not null;default:'Private';check:memory_entry_output_visibility,output_visibility IN ('Private','Project')"`
@@ -43,6 +45,18 @@ ON memory_entry (owner_id, scope_kind, tenant_id, project_id, actor_id, agent_id
 WHERE subject_key != '';
 `
 
+// MemoryEntryProjectActive indexes active entries by tenant, project and scope.
+const MemoryEntryProjectActive = `
+CREATE INDEX IF NOT EXISTS memory_entry_project_active
+ON memory_entry (tenant_id, project_id, scope_kind)
+WHERE retired_at IS NULL;
+`
+
+const MemoryEntrySearchVectorGIN = `
+CREATE INDEX IF NOT EXISTS memory_entry_search_vector_gin
+ON memory_entry USING GIN (search_vector);
+`
+
 // MemoryOperation is a durable receipt for one write intent.
 // It enables idempotent replay and cross-service recovery.
 type MemoryOperation struct {
@@ -50,6 +64,7 @@ type MemoryOperation struct {
 	TenantID         string          `gorm:"type:text;not null;default:'';uniqueIndex:memory_operation_tenant_owner_key,priority:1"`
 	OwnerID          string          `gorm:"type:text;not null;index:memory_operation_owner,priority:1;uniqueIndex:memory_operation_tenant_owner_key,priority:2"`
 	RequestKey       string          `gorm:"type:text;not null;uniqueIndex:memory_operation_tenant_owner_key,priority:3"`
+	ProposalID       string          `gorm:"type:text;not null;default:''"`
 	IntentDigest     string          `gorm:"type:text;not null"`
 	OpType           string          `gorm:"type:text;not null;check:memory_operation_op_type,op_type IN ('Create','Update','Restore','Retire')"`
 	EntryID          string          `gorm:"type:text;not null"`
@@ -69,6 +84,18 @@ type MemoryOperation struct {
 }
 
 func (MemoryOperation) TableName() string { return "memory_operation" }
+
+// MemoryOperationEntryRevision indexes the applied revisions of an entry.
+const MemoryOperationEntryRevision = `
+CREATE INDEX IF NOT EXISTS memory_operation_tenant_entry_revision
+ON memory_operation (tenant_id, entry_id, applied_revision)
+WHERE status = 'Applied' AND applied_revision IS NOT NULL;
+`
+
+const MemoryOperationProposalIndex = `
+CREATE INDEX IF NOT EXISTS memory_operation_proposal_id
+ON memory_operation (proposal_id) WHERE proposal_id != '';
+`
 
 // MemoryEntryFromDomain converts the pure domain value to its table row.
 func MemoryEntryFromDomain(e *memory.Entry) *MemoryEntry {
@@ -146,6 +173,7 @@ func MemoryOperationFromDomain(op *memory.Operation) *MemoryOperation {
 		TenantID:         op.TenantID,
 		OwnerID:          op.OwnerID,
 		RequestKey:       op.RequestKey,
+		ProposalID:       op.ProposalID,
 		IntentDigest:     op.IntentDigest,
 		OpType:           string(op.Type),
 		EntryID:          op.EntryID,
@@ -170,6 +198,7 @@ func (r *MemoryOperation) ToDomain() *memory.Operation {
 		TenantID:         r.TenantID,
 		OwnerID:          r.OwnerID,
 		RequestKey:       r.RequestKey,
+		ProposalID:       r.ProposalID,
 		IntentDigest:     r.IntentDigest,
 		Type:             memory.OperationType(r.OpType),
 		EntryID:          r.EntryID,

@@ -59,11 +59,9 @@ func newRoutes(
 		run:             run.NewController(store, exec, cache, callbackCfg),
 		memory:          appmemory.NewController(memorySvc),
 		sandboxStore:    sandboxStore,
+		memoryRecovery:  memorySvc,
 		authentication:  authentication,
 		callbackEnabled: callbackCfg.Enabled,
-	}
-	if archive != nil {
-		r.memoryRecovery = memorySvc
 	}
 	if sandboxProvider != nil {
 		r.sandbox = sandboxcenter.NewController(sandboxcenter.NewService(sandboxStore, sandboxProvider))

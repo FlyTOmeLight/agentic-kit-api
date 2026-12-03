@@ -9,6 +9,7 @@ var (
 	ErrInvalid                 = errors.New("memory: invalid input")
 	ErrNotFound                = errors.New("memory: entry not found")
 	ErrConflict                = errors.New("memory: revision or idempotency conflict")
+	ErrSubjectConflict         = fmt.Errorf("%w: subject already exists in scope", ErrConflict)
 	ErrForbidden               = errors.New("memory: access denied")
 	ErrUnavailable             = errors.New("memory: dependency unavailable")
 	ErrVersionUnavailable      = errors.New("memory: version unavailable")

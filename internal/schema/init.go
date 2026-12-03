@@ -37,9 +37,18 @@ func Init(ctx context.Context, db *gorm.DB) error {
 			&sandboxcenter.Operation{},
 			&table.MemoryEntry{},
 			&table.MemoryOperation{},
+			&table.MemoryProposal{},
 		); err != nil {
 			return err
 		}
-		return tx.Exec(table.MemoryEntrySubjectUnique).Error
+		for _, index := range []string{
+			table.MemoryEntrySubjectUnique, table.MemoryEntryProjectActive, table.MemoryOperationEntryRevision,
+			table.MemoryOperationProposalIndex, table.MemoryProposalIndexes, table.MemoryEntrySearchVectorGIN,
+		} {
+			if err := tx.Exec(index).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }

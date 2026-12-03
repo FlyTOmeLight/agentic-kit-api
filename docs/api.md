@@ -25,13 +25,18 @@ Go 请求与响应类型统一定义在 [sdk](../sdk/go/agenticv1)，调用方�
 | POST /v1/runs/{id}/resolve | 提交人工确认的工具结果 | stepID、result |
 | POST /v1/runs/{id}/unblock | 接受未知消费并授权重新派发，返回 204 | epoch、reason |
 | GET /v1/runs/{id}/events | SSE 回放及订阅 | `Last-Event-ID` header 或 `after` query，格式 `runID:seq`。`live` 默认 `true` |
-| POST /v1/memories | 创建 OwnerPrivate、ActorPrivate 或 ActorProject 记忆，返回 201 | document；Idempotency-Key header 必填 |
-| GET /v1/memories | 列出当前身份可访问的私人记忆 | after、limit |
+| POST /v1/memories | 创建个人或项目共享记忆，返回 201 | document、必填的 Idempotency-Key header |
+| GET /v1/memories | 列出当前身份可访问的记忆 | scopeKind、after、limit |
 | GET /v1/memories/{id} | 读取当前生效投影 | 无 |
 | GET /v1/memories/{id}/versions | 分页列出已生效归档版本 | afterRevision、limit |
 | GET /v1/memories/{id}/versions/{versionID} | 读取已生效版本正文 | 无 |
 | PUT /v1/memories/{id} | 更新活跃记忆或恢复停用记忆 | expectedRevision、可选 restore、document；Idempotency-Key header 必填 |
 | POST /v1/memories/{id}/retire | 停用记忆 | expectedRevision；Idempotency-Key header 必填 |
+| POST /v1/memory-proposals | 提交记忆提议，返回 201 | document、可选 targetEntryID、baseRevision、rationale、autoApply、expiresAt、必填的 Idempotency-Key header |
+| GET /v1/memory-proposals | 列出可见的记忆提议 | status、scopeKind、targetEntryID、limit、cursor |
+| GET /v1/memory-proposals/{id} | 读取提议与审批结果 | 无 |
+| POST /v1/memory-proposals/{id}/approve | 批准并开始生效 | 可选 note、必填的 Idempotency-Key header |
+| POST /v1/memory-proposals/{id}/reject | 驳回或撤回待审提议 | 可选 note、必填的 Idempotency-Key header |
 
 config 包括 systemPrompt、model、tools、mcpServers、skills、toolsets、maxTurns、subAgents 和 selfDelegate，不接受 query/history/agentID/configVersion。模型配置与工具字段见 [创建请求样例](../examples/agents/agents.example.json)。模型地址必须是 HTTP(S)，maxTurns 为 1～100。静态工具名称不能重复或以 `mcp__` 开头，`delegate_subagent`、`read_step_result` 和 `load_skill` 为系统保留名。parameters 必须为 object 类型 JSON Schema，policy 必须显式提供。工具可设置 `returnDirectly: true`，成功时 worker 直接返回工具结果并结束本轮，失败时将错误结果交给模型处理。此设置随 Agent 发布版本和 Run 快照冻结。静态工具 `kind` 仅接受空字符串或 `HTTP`，`AppForgeMCP`、`AppForgeOpenAPI` 及其他未知 kind 一律拒绝。`ask_for_clarification` 必须为 `ReadOnly`，kind 为空或 `HTTP`，URL 字段可不填。
 
@@ -122,11 +127,13 @@ artifact 出站请求统一使用 API 自身的 `Tenant.ServiceAPIKey` 作为 Be
 
 ## Memory
 
-HTTP 维护入口开放 OwnerPrivate、租户级 ActorPrivate 和项目内的 ActorProject。服务从 Forge 验证结果确定租户、项目和 owner，写入文档的 `scope.tenant`、`scope.project` 必须与验证结果一致。ActorPrivate 要求请求处于租户级且 `scope.project` 为空。`scope.actor` 可省略或填写当前用户，服务保存核验后的用户 ID。`outputVisibility` 省略时默认 `Private`，ActorPrivate 只接受 `Private`。
+HTTP 维护入口支持 OwnerPrivate、租户级 ActorPrivate、项目内 ActorProject 和 ProjectShared。服务从 Forge 验证结果确定租户和项目，写入文档的 `scope.tenant`、`scope.project` 必须与验证结果一致。ActorPrivate 要求请求处于租户级且 `scope.project` 为空。ActorPrivate 和 ActorProject 的 `scope.actor` 可省略或填写当前用户，服务保存核验后的用户 ID。个人范围的 `outputVisibility` 省略时默认 `Private`，ActorPrivate 只接受 `Private`。
 
-ActorProject 要求请求处于项目级，`scope.actor` 可省略或填写当前用户，`outputVisibility` 可为默认的 `Private` 或显式的 `Project`。项目请求仅访问同一租户、同一项目下本人的 ActorProject 和 OwnerPrivate 条目。读取条目和历史检查 Forge 的项目 `read` 权限，缺少该权限时列表返回 403，详情和历史返回 404。创建、更新、恢复、停用及其同键重放检查 `write` 权限，缺少该权限返回 403；权限检查失败返回 503 `MemoryUnavailable`。后台恢复也检查当前写权限，失去写权限的 Pending 操作等授权恢复后才能继续。
+ActorProject 要求项目级请求，`outputVisibility` 可为 `Private` 或 `Project`。ProjectShared 也要求项目级请求，`scope.actor` 必须为空，服务将归属设为 `project:<projectID>`，可见性固定为 `Project`。项目请求可访问同一租户和项目内本人的个人条目与项目共享条目。读取条目和历史检查 Forge 项目 `read` 权限，缺少权限时列表返回 403，详情和历史返回 404。创建、更新、恢复、停用及其同键重放检查 `write` 权限，缺少权限返回 403。权限检查失败返回 503 `MemoryUnavailable`。后台恢复也核验当前写权限，失去写权限的 Pending 操作等授权恢复后继续。
 
-`memory=Recall` 的输出受众由入口确定。聊天使用同一租户、项目和用户下的 OwnerPrivate，受众为 `Private`。租户级应用执行使用 ActorPrivate，受众为 `Private`。项目应用执行按 `Project` 受众处理，只召回同一租户、项目和用户下标记为 `Project` 的 ActorProject。应用执行的 `spec.scope.actorID` 必须等于 Forge 核验的当前用户。项目聊天和应用执行均在首次提交和重放前检查项目 `read` 权限。缺少权限返回 403，权限检查失败返回 503 `MemoryUnavailable`。成功接受的 Run 继续使用当时选中的冻结投影。
+聊天和应用执行的 `memory` 默认是 `Off`。`memory=Recall` 时，聊天从本人的 OwnerPrivate 召回，租户级应用执行从本人的 ActorPrivate 召回，项目应用执行从本人的 ActorProject 召回标记为 `Project` 的条目。项目内的两个入口默认同时召回同一项目的 ProjectShared 条目。设 `memoryFilter.includeProjectShared=false` 可排除共享条目。应用执行的 `spec.scope.actorID` 必须等于 Forge 核验的当前用户。项目聊天和应用执行在首次提交和重放前检查项目 `read` 权限，缺少权限返回 403，权限检查失败返回 503 `MemoryUnavailable`。成功接受的 Run 使用当时选中的冻结投影。
+
+`memoryFilter.mode` 省略、为空字符串或为 `exact` 时，查询按原有词项规则全部匹配，按 revision 降序、ID 升序排列。`hybrid` 对非空查询使用 PostgreSQL 全文排名与字段加权词项覆盖率进行融合，中文按连续二元组匹配，纯停用词或标点查询返回空结果。两种模式都要求 `tags` 全部命中，并验证每个 `terms` 条件。含汉字的 `terms` 条件匹配连续子串，英文多词条件要求每个词项命中。个人和共享条目统一排序并共用 `maxEntries` 与 `maxBytes`，默认 8 条和 32 KiB，负值关闭对应上限。提交 `Off` 时携带筛选条件，或提交未知模式，都会返回 400。同一个 `Idempotency-Key` 下改变非空 `mode` 返回 409，省略与显式 `exact` 也属于不同的提交意图。
 
 Create 返回 201，其余 Memory 维护操作成功返回 200。Entry 的 `revision` 表示当前投影修订，启用归档时还返回固定的 `activeVersionRef`。
 
@@ -137,6 +144,16 @@ Create 返回 201，其余 Memory 维护操作成功返回 200。Entry 的 `revi
 Memory 写操作除通用的 400、401、403、404、409 外，还会返回以下稳定 503 错误码。`MemoryOperationPending` 表示操作已受理但远端归档或本地生效尚未完成，使用原键重试；`MemoryUnavailable` 表示归档或其他依赖暂不可用，修复依赖后继续原键；`MemoryOperationOutcomeUnknown` 表示本地生效提交结果不明，必须保留原幂等键、原 collection 和原版本身份，用原键继续处理，不能换键或重建集合，也不能当成确定的失败结果；`MemoryVersionUnavailable` 表示此前发布已发生但对应 artifact 版本正文不可用，可能来自源版本 410。遇到 `MemoryVersionUnavailable` 必须保留原幂等键、原 collection 和原版本身份，不能换键或重建集合并自动生效，应保留引用并交由受控修复。
 
 版本历史列表按 `appliedRevision` 降序返回 `items`，每项包含 `versionRef`、`appliedRevision`、`actor`、`appliedAt` 和 `active`。`limit` 默认 50，范围 1–100；使用上一页的 `nextAfterRevision` 请求下一页，字段缺省表示没有下一页。列表另返回当前 `activeVersionRef` 和可选 `retiredAt`；停用后所有历史项的 `active` 为 false。列表只查本地已生效的 Create、Update、Restore 回执，不依赖 artifact；纯本地模式没有归档引用，列表为空。详情先验证条目归属和成功生效回执，再按固定引用读取 `document`；未采用的版本返回 404，正文缺失返回 503 `MemoryVersionUnavailable`，依赖故障返回 503 `MemoryUnavailable`。
+
+### 记忆提议
+
+提交完整 `document` 可提议创建条目。提议更新时还需提供 `targetEntryID` 和当前 `baseRevision`。个人提议可用 `autoApply: true` 由发起人自动确认。ProjectShared 提议始终进入 `PendingReview`，项目读权限成员可以提交和查看，项目写权限成员可以批准或驳回，发起人可以撤回待审提议。创建和评审都要求 `Idempotency-Key`，`proposal:` 为服务端保留前缀。列表用 `nextCursor` 继续分页。
+
+待审或生效中的内容在 Memory 生效前不会进入召回。审批发现目标停用或修订不匹配时，提议转为 `Rejected` 并返回 409。待审提议过期时，评审将其转为 `Expired` 并返回 409。成功生效后为 `Approved`，`appliedEntryID` 和 `appliedRevision` 指向生效条目。暂时归档失败时，客户端使用原键重试，已受理操作也可由后台恢复。
+
+`document.source.evidence` 最多包含 10 条证据。每条必须引用同租户、同项目且由提议人拥有的 Run，共享提议的证据仅接受项目受众的 Application Run。每条可附一个属于该 Run 的消息、步骤或事件引用。服务端从源记录生成摘要，按 UTF-8 字符边界截断至最多 500 字节。
+
+已部署的数据库按 [Memory 存量 PostgreSQL 升级](memory-evolution-upgrade.md) 更新结构、回填检索投影并创建索引。
 
 ## 进程探针
 

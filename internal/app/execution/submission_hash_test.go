@@ -10,6 +10,7 @@ import (
 )
 
 func TestSubmissionRequestHash(t *testing.T) {
+	include, exclude := true, false
 	spec := execpkg.ExecutionSpec{AgentID: "agent", AgentVersion: 1, Query: "query"}
 	paths := []struct {
 		name       string
@@ -64,6 +65,14 @@ func TestSubmissionRequestHash(t *testing.T) {
 				name   string
 				filter memory.RecallFilter
 			}{
+				{
+					name:   "include project shared",
+					filter: memory.RecallFilter{IncludeProjectShared: &include},
+				},
+				{
+					name:   "exclude project shared",
+					filter: memory.RecallFilter{IncludeProjectShared: &exclude},
+				},
 				{name: "terms", filter: memory.RecallFilter{Terms: []string{"term"}}},
 				{name: "tags", filter: memory.RecallFilter{Tags: []string{"tag"}}},
 				{name: "max_entries", filter: memory.RecallFilter{MaxEntries: 1}},

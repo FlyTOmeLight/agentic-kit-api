@@ -33,7 +33,16 @@ func WithProjectRead(ctx context.Context, userID string, scope Scope) context.Co
 	return context.WithValue(ctx, projectReadKey{}, projectRead{userID: userID, scope: scope})
 }
 
-func HasProjectRead(ctx context.Context, userID string, scope Scope) bool {
+// ProjectReadUser returns the subject of the verified grant for this scope.
+func ProjectReadUser(ctx context.Context, scope Scope) (string, bool) {
 	grant, ok := ctx.Value(projectReadKey{}).(projectRead)
-	return ok && grant.userID == userID && grant.scope == scope
+	if !ok || grant.scope != scope || grant.userID == "" {
+		return "", false
+	}
+	return grant.userID, true
+}
+
+func HasProjectRead(ctx context.Context, userID string, scope Scope) bool {
+	grantedUser, ok := ProjectReadUser(ctx, scope)
+	return ok && grantedUser == userID
 }
