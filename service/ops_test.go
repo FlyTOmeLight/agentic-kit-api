@@ -156,23 +156,23 @@ func TestOpsHTTP(t *testing.T) {
 	t.Setenv("TELEMETRY_ENABLED", "false")
 
 	t.Run("default startup", func(t *testing.T) {
-		base := startOpsAPI(t, false)
+		client := startOpsAPI(t, false)
 		for _, endpoint := range opsEndpoints {
-			checkOpsResponse(t, base+opsPrefix+endpoint, opsToken, http.StatusNotFound)
+			client.checkResponse(t, opsPrefix+endpoint, opsToken, http.StatusNotFound)
 		}
 	})
 	t.Run("service auth and queries", func(t *testing.T) {
-		base := startOpsAPI(t, true)
-		checkOpsResponse(t, base+"/v1/sessions", opsUserToken, http.StatusOK)
+		client := startOpsAPI(t, true)
+		client.checkResponse(t, "/v1/sessions", opsUserToken, http.StatusOK)
 		for _, endpoint := range opsEndpoints {
-			path := base + opsPrefix + endpoint
-			checkOpsResponse(t, path, "", http.StatusUnauthorized)
-			checkOpsResponse(t, path, otherServiceToken, http.StatusForbidden)
-			checkOpsResponse(t, path, opsUserToken, http.StatusUnauthorized)
-			checkOpsResponse(t, path, opsToken, http.StatusOK)
+			path := opsPrefix + endpoint
+			client.checkResponse(t, path, "", http.StatusUnauthorized)
+			client.checkResponse(t, path, otherServiceToken, http.StatusForbidden)
+			client.checkResponse(t, path, opsUserToken, http.StatusUnauthorized)
+			client.checkResponse(t, path, opsToken, http.StatusOK)
 		}
-		checkOpsInvalidQueries(t, base)
-		testOpsPages(t, base)
+		client.checkInvalidQueries(t)
+		client.testPages(t)
 	})
 	t.Run("scoped durable reads", func(t *testing.T) {
 		ctx := access.WithScope(t.Context(), access.Scope{TenantID: "other"})
@@ -187,7 +187,12 @@ func TestOpsHTTP(t *testing.T) {
 	})
 }
 
-func startOpsAPI(t *testing.T, enabled bool) string {
+type opsTestClient struct {
+	base string
+	http *http.Client
+}
+
+func startOpsAPI(t *testing.T, enabled bool) opsTestClient {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -229,24 +234,36 @@ func startOpsAPI(t *testing.T, enabled bool) string {
 			t.Error("Ops HTTP host did not stop")
 		}
 	})
-	base := "http://" + address
-	httpClient := &http.Client{Timeout: time.Second}
-	defer httpClient.CloseIdleConnections()
+	// Keep one connection per host and close idle sockets before server shutdown
+	// (t.Cleanup runs LIFO) so Go's http.Transport cannot leave a speculative
+	// StateNew socket parked across net/http.Server.Shutdown's 5s grace window.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxConnsPerHost = 1
+	t.Cleanup(transport.CloseIdleConnections)
+	client := opsTestClient{base: "http://" + address, http: &http.Client{Transport: transport}}
 	waitForObservation(t, func() bool {
-		response, err := httpClient.Get(base + "/healthz")
+		probeCtx, probeCancel := context.WithTimeout(t.Context(), time.Second)
+		defer probeCancel()
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, client.base+"/healthz", nil)
 		if err != nil {
 			return false
 		}
+		response, err := client.http.Do(req)
+		if err != nil {
+			return false
+		}
+		_, _ = io.Copy(io.Discard, response.Body)
 		response.Body.Close()
 		return response.StatusCode == http.StatusOK
 	})
-	return base
+	return client
 }
 
-func checkOpsResponse(t *testing.T, endpoint, token string, want int) []byte {
+func (c opsTestClient) checkResponse(t *testing.T, path, token string, want int) []byte {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	endpoint := c.base + path
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -255,7 +272,7 @@ func checkOpsResponse(t *testing.T, endpoint, token string, want int) []byte {
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	response, err := http.DefaultClient.Do(request)
+	response, err := c.http.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,30 +287,30 @@ func checkOpsResponse(t *testing.T, endpoint, token string, want int) []byte {
 	return data
 }
 
-func checkOpsInvalidQueries(t *testing.T, base string) {
+func (c opsTestClient) checkInvalidQueries(t *testing.T) {
 	t.Helper()
 	for _, endpoint := range opsEndpoints {
-		path := base + opsPrefix + endpoint + "?"
+		path := opsPrefix + endpoint + "?"
 		for _, query := range []string{
 			"limit=0", "limit=101", "minAgeSeconds=-1",
 			"minAgeSeconds=31536001", "projectID=project", "ownerID=owner",
 		} {
-			checkOpsResponse(t, path+query, opsToken, http.StatusBadRequest)
+			c.checkResponse(t, path+query, opsToken, http.StatusBadRequest)
 		}
 		for _, invalid := range []string{"no-separator", "abc|id", "-1000|id", "1|id", "1000|"} {
-			checkOpsResponse(t, path+"cursor="+base64.RawURLEncoding.EncodeToString([]byte(invalid)),
+			c.checkResponse(t, path+"cursor="+base64.RawURLEncoding.EncodeToString([]byte(invalid)),
 				opsToken, http.StatusBadRequest)
 		}
 		for _, invalid := range []string{"!", strings.Repeat("a", 257)} {
-			checkOpsResponse(t, path+"cursor="+url.QueryEscape(invalid), opsToken, http.StatusBadRequest)
+			c.checkResponse(t, path+"cursor="+url.QueryEscape(invalid), opsToken, http.StatusBadRequest)
 		}
 	}
-	path := base + opsPrefix + "memory-operations?"
+	path := opsPrefix + "memory-operations?"
 	for _, query := range []string{
 		"status=Rejected", "status=Pending%2CRejected", "status=", "status=Applied",
 		"status=Unknown", "status=Pending%2CPending", "status=Pending&status=Pending", "opType=Unknown",
 	} {
-		checkOpsResponse(t, path+query, opsToken, http.StatusBadRequest)
+		c.checkResponse(t, path+query, opsToken, http.StatusBadRequest)
 	}
 }
 
@@ -302,9 +319,9 @@ type inspectionPage struct {
 	NextCursor string           `json:"nextCursor"`
 }
 
-func readInspectionPage(t *testing.T, endpoint string, wantIDs ...string) inspectionPage {
+func (c opsTestClient) readInspectionPage(t *testing.T, path string, wantIDs ...string) inspectionPage {
 	t.Helper()
-	data := checkOpsResponse(t, endpoint, opsToken, http.StatusOK)
+	data := c.checkResponse(t, path, opsToken, http.StatusOK)
 	var page inspectionPage
 	if err := json.Unmarshal(data, &page); err != nil {
 		t.Fatal(err)
@@ -315,7 +332,7 @@ func readInspectionPage(t *testing.T, endpoint string, wantIDs ...string) inspec
 		ids = append(ids, id)
 	}
 	if page.Items == nil || !slices.Equal(ids, wantIDs) {
-		t.Fatalf("%s yielded %v, want %v: %s", endpoint, ids, wantIDs, data)
+		t.Fatalf("%s yielded %v, want %v: %s", c.base+path, ids, wantIDs, data)
 	}
 	if (page.NextCursor != "") != strings.Contains(string(data), "\"nextCursor\"") {
 		t.Fatalf("empty nextCursor must be omitted: %s", data)
@@ -326,7 +343,7 @@ func readInspectionPage(t *testing.T, endpoint string, wantIDs ...string) inspec
 	return page
 }
 
-func testOpsPages(t *testing.T, base string) {
+func (c opsTestClient) testPages(t *testing.T) {
 	t.Helper()
 	for _, tc := range []struct {
 		path, idPrefix, filter, anchor, keys string
@@ -345,9 +362,9 @@ func testOpsPages(t *testing.T, base string) {
 		},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			path := base + opsPrefix + tc.path + "?tenantID=tenant&ownerID=owner&minAgeSeconds=3600" + tc.filter
+			path := opsPrefix + tc.path + "?tenantID=tenant&ownerID=owner&minAgeSeconds=3600" + tc.filter
 			firstID, secondID := tc.idPrefix+"-a", tc.idPrefix+"-b"
-			page := readInspectionPage(t, path+"&limit=1", firstID)
+			page := c.readInspectionPage(t, path+"&limit=1", firstID)
 			item := page.Items[0]
 			wantKeys := strings.Fields(tc.keys)
 			if len(item) != len(wantKeys) {
@@ -372,9 +389,9 @@ func testOpsPages(t *testing.T, base string) {
 					firstID,
 				)
 			}
-			next := readInspectionPage(t, path+"&limit=1&cursor="+page.NextCursor, secondID)
+			next := c.readInspectionPage(t, path+"&limit=1&cursor="+page.NextCursor, secondID)
 			if next.NextCursor != "" ||
-				readInspectionPage(t, path+"&limit=2", firstID, secondID).NextCursor != "" {
+				c.readInspectionPage(t, path+"&limit=2", firstID, secondID).NextCursor != "" {
 				t.Fatal("last or exact-limit page unexpectedly has a cursor")
 			}
 			switch tc.path {
@@ -406,11 +423,11 @@ func testOpsPages(t *testing.T, base string) {
 			}
 		})
 	}
-	memory := base + opsPrefix + "memory-operations?tenantID=tenant&minAgeSeconds=3600"
-	readInspectionPage(t, memory+"&status=Rejected", "memory-rejected")
-	readInspectionPage(t, memory+"&status=Pending%2CRejected", "memory-a", "memory-b", "memory-rejected")
-	readInspectionPage(t, memory+"&opType=Retire", "memory-a")
-	readInspectionPage(t, base+opsPrefix+"memory-operations?tenantID=missing")
+	memory := opsPrefix + "memory-operations?tenantID=tenant&minAgeSeconds=3600"
+	c.readInspectionPage(t, memory+"&status=Rejected", "memory-rejected")
+	c.readInspectionPage(t, memory+"&status=Pending%2CRejected", "memory-a", "memory-b", "memory-rejected")
+	c.readInspectionPage(t, memory+"&opType=Retire", "memory-a")
+	c.readInspectionPage(t, opsPrefix+"memory-operations?tenantID=missing")
 }
 
 func seedOpsRows(t *testing.T, db *gorm.DB) {
