@@ -80,9 +80,37 @@ Update 和 Restore 的 revision 不匹配、恢复活跃条目、更新停用条
 
 `sdk.AgentConfig` 除静态 HTTP `Tools` 外，还支持 `MCPServers`（标准 Streamable HTTP MCP 源配置）、`Skills`（按需加载的 Artifact `agent-skill` 清单，提交期冻结版本与文件列表，执行期由 worker 暴露内置 `load_skill` 只读工具按需拉取正文）、`SubAgents`（专职子 Agent 引用，提交期冻结版本与单价）与 `SelfDelegate`（根 Run 动态派生子任务）。Run 状态常量导出覆盖完整生命周期（含 `sdk.WaitingExternal` 与 `sdk.Blocked`），等待交互类型导出 `sdk.InteractionKind`（`sdk.InteractionClarification` / `sdk.InteractionReview`）。
 
-`client.Runs.OpenEvents(ctx, &sdk.OpenRunEventsRequest{ID: runID, LastEventID: after})` 返回原始 SSE `io.ReadCloser`。调用方负责读取、关闭、解析和重连，建议使用独立的 context 控制订阅时长。
+`client.Runs.OpenEvents` 返回原始 SSE `io.ReadCloser`。用 `sdk.NewRunEventReader` 接管响应体，逐帧读取并在退出订阅时关闭。用 context 控制订阅时长。
 
-按 SSE `event:` 字段分派。`sdk.EventModelReasoningDelta` 和 `sdk.EventModelContentDelta` 的 `data` 解码为 `sdk.StreamDelta`，帧无 `id:` 行。权威事件的 `data` 解码为 `sdk.Event`，以最后一条权威事件的 `id: runID:seq` 重连。`OpenRunEventsRequest.Live` 默认 `nil`，开启瞬态增量。将其设为指向 `false` 的指针即可只接收权威事件。正文以权威 `ModelCompleted` 和 `RunCompleted` 的 `payload.output` 为准。
+```go
+body, err := client.Runs.OpenEvents(ctx, &sdk.OpenRunEventsRequest{ID: runID, LastEventID: after})
+if err != nil {
+    return err
+}
+events := sdk.NewRunEventReader(body)
+defer events.Close()
+for {
+    item, err := events.Next()
+    if errors.Is(err, io.EOF) {
+        break
+    }
+    if err != nil {
+        return err
+    }
+    if item.Delta != nil {
+        log.Printf("%s %s", item.EventType, item.Delta.Delta)
+    } else {
+        log.Printf("%s %s", item.Event.Kind, item.ID)
+    }
+    if id := events.LastEventID(); id != "" {
+        after = id // 业务处理成功后，保存下一次 OpenEvents 的续传游标。
+    }
+}
+```
+
+`ModelReasoningDelta` 和 `ModelContentDelta` 解码为 `StreamDelta`，无帧 ID。权威事件解码为 `Event`，它的非空 `id: runID:seq` 推进 `LastEventID()`。读到 EOF 时丢弃未结束的帧，单帧上限为 4 MiB。重连由调用方发起。`Live` 默认开启，将其设为指向 `false` 的指针可以只订阅权威事件。正文以 `ModelCompleted` 和 `RunCompleted` 的 `payload.output` 为准。
+
+完整的附件提交、重连、人工恢复与会话分叉流程见 [SDK Reference Demo](../../../examples/sdk-reference/README.md)。
 
 列表方法返回 `sdk.Page[T]`。ID 列表用最后一项 ID 作为下一次的 `After`，消息列表用最后一项 `Seq`；`Limit=0` 使用服务端默认值。详细分页规则、权限和状态码见 [HTTP 契约](../../../docs/api.md)。
 
