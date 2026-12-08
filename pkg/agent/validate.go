@@ -68,7 +68,7 @@ func ValidateAgentConfig(c AgentConfig) error {
 	seenModalities := make(map[string]bool, len(model.InputModalities))
 	for _, kind := range model.InputModalities {
 		switch kind {
-		case "text", "image", "video":
+		case "text", "image", "video", "document":
 		default:
 			return ErrInvalidConfig
 		}

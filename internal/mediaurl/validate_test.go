@@ -50,3 +50,44 @@ func TestIsPublicHTTPS(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachmentCredentialsDetectionAndRedaction(t *testing.T) {
+	for _, tc := range []struct {
+		raw        string
+		wantCred   bool
+		wantRedact string
+	}{
+		{raw: "https://media.test/p.jpg?download=1", wantCred: false, wantRedact: "https://media.test/p.jpg?download=1"},
+		{raw: "https://media.test/p.jpg?width=800&v=2", wantCred: false, wantRedact: "https://media.test/p.jpg?width=800&v=2"},
+		{raw: "https://user:pass@media.test/p.jpg", wantCred: true, wantRedact: "https://media.test/p.jpg"},
+		{raw: "https://s3.example.test/obj?X-Amz-Signature=abc&X-Amz-Expires=60", wantCred: true, wantRedact: "https://s3.example.test/obj"},
+		{raw: "https://s3.example.test/obj?X-Amz-SignedHeaders=host", wantCred: true, wantRedact: "https://s3.example.test/obj"},
+		{raw: "https://storage.googleapis.com/b/o?X-Goog-Signature=abc", wantCred: true, wantRedact: "https://storage.googleapis.com/b/o"},
+		{raw: "https://storage.googleapis.com/b/o?GoogleAccessId=svc@proj", wantCred: true, wantRedact: "https://storage.googleapis.com/b/o"},
+		{raw: "https://oss.example.test/b/o?OSSAccessKeyId=id&Signature=sig", wantCred: true, wantRedact: "https://oss.example.test/b/o"},
+		{raw: "https://oss.example.test/b/o?x-oss-security-token=sts", wantCred: true, wantRedact: "https://oss.example.test/b/o"},
+		{raw: "https://cos.example.test/b/o?q-signature=abc&q-ak=ak", wantCred: true, wantRedact: "https://cos.example.test/b/o"},
+		{raw: "https://media.test/doc.pdf?token=secret", wantCred: true, wantRedact: "https://media.test/doc.pdf"},
+		{raw: "https://media.test/doc.pdf?private_token=glpat-secret", wantCred: true, wantRedact: "https://media.test/doc.pdf"},
+		{raw: "https://media.test/doc.pdf?download_token=dl-secret", wantCred: true, wantRedact: "https://media.test/doc.pdf"},
+		{raw: "https://media.test/doc.pdf?access_token=abc", wantCred: true, wantRedact: "https://media.test/doc.pdf"},
+		{raw: "https://media.test/doc.pdf?api_key=k", wantCred: true, wantRedact: "https://media.test/doc.pdf"},
+		{raw: "https://blob.core.windows.net/c/b?sv=2022-11-02&se=2030-01-01", wantCred: true, wantRedact: "https://blob.core.windows.net/c/b"},
+		{raw: "https://media.test/doc.pdf?a=1;b=2", wantCred: true, wantRedact: "https://media.test/doc.pdf"},
+		{raw: "http://docs.example/spec.pdf?sig=short", wantCred: true, wantRedact: "http://docs.example/spec.pdf"},
+		{raw: "artifact://tenant/files/v1/doc.pdf", wantCred: false, wantRedact: "artifact://tenant/files/v1/doc.pdf"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			u, err := url.Parse(tc.raw)
+			if err != nil {
+				t.Fatalf("parse %q: %v", tc.raw, err)
+			}
+			if got := HasAttachmentCredentials(u); got != tc.wantCred {
+				t.Fatalf("HasAttachmentCredentials(%q) = %t, want %t", tc.raw, got, tc.wantCred)
+			}
+			if got := RedactAttachmentCredentials(tc.raw); got != tc.wantRedact {
+				t.Fatalf("RedactAttachmentCredentials(%q) = %q, want %q", tc.raw, got, tc.wantRedact)
+			}
+		})
+	}
+}

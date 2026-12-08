@@ -115,13 +115,14 @@ type SkillSummary struct {
 // FrozenMaterials are the inputs fixed when the Run was accepted. History is
 // ordered oldest to newest and each group is atomic.
 type FrozenMaterials struct {
-	FileIndex         []FileIndexEntry `json:"fileIndex,omitempty"`
-	Skills            []SkillSummary   `json:"skills,omitempty"`
-	SystemInstruction string           `json:"systemInstruction"`
-	BaseSummary       string           `json:"baseSummary,omitempty"`
-	Tools             []ToolDefinition `json:"tools,omitempty"`
-	Memory            []ContextBlock   `json:"memory,omitempty"`
-	History           []MessageGroup   `json:"history,omitempty"`
+	FileIndex                 []FileIndexEntry `json:"fileIndex,omitempty"`
+	Skills                    []SkillSummary   `json:"skills,omitempty"`
+	SystemInstruction         string           `json:"systemInstruction"`
+	BaseSummary               string           `json:"baseSummary,omitempty"`
+	Tools                     []ToolDefinition `json:"tools,omitempty"`
+	Memory                    []ContextBlock   `json:"memory,omitempty"`
+	History                   []MessageGroup   `json:"history,omitempty"`
+	DirectArtifactAttachments bool             `json:"directArtifactAttachments,omitempty"`
 }
 
 // Policy versions composition and reduction rules. Zero keep counts use the defaults.
@@ -169,19 +170,20 @@ type PinnedBlock struct {
 }
 
 type BuildInput struct {
-	FileIndex              []FileIndexEntry `json:"fileIndex,omitempty"`
-	DirectModalities       []string
-	FrozenMaterials        FrozenMaterials
-	CurrentTurn            []Message
-	Policy                 Policy
-	Budget                 Budget
-	Counter                Counter
-	CompactedSummary       string
-	PinnedBlocks           []PinnedBlock
-	Steers                 []string
-	TargetInputTokens      int64
-	TargetInputBytes       int64
-	AllowDropCurrentRounds bool
+	DirectArtifactAttachments bool
+	FileIndex                 []FileIndexEntry `json:"fileIndex,omitempty"`
+	DirectModalities          []string
+	FrozenMaterials           FrozenMaterials
+	CurrentTurn               []Message
+	Policy                    Policy
+	Budget                    Budget
+	Counter                   Counter
+	CompactedSummary          string
+	PinnedBlocks              []PinnedBlock
+	Steers                    []string
+	TargetInputTokens         int64
+	TargetInputBytes          int64
+	AllowDropCurrentRounds    bool
 }
 
 type Usage struct {

@@ -28,6 +28,15 @@ artifact:
   # Supply ARTIFACT_BEARER_TOKEN in existingSecret; do not put it in values.
   timeoutSeconds: 30
   maxPayloadBytes: 262144
+worker:
+  # Trusted service identities; an empty list leaves the TOML or Secret value in effect.
+  allowedServices: []
+attachments:
+  # The packaged TOML defaults to false. Set true with worker.allowedServices to enable.
+  artifactDirectEnabled: null
+  presignedPublicOrigins: []
+  # Zero uses the 300-second default.
+  presignTTLSeconds: null
 sandbox:
   enabled: false
   apiImage: ""

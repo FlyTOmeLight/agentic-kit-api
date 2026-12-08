@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/client"
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/config"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
@@ -23,7 +24,8 @@ import (
 // Service accepts chat and application runs through the shared durable algorithm.
 type Service struct {
 	store            *durable.Store
-	artifact         client.ArtifactStore
+	artifact         client.ArtifactOperations
+	attachments      config.AttachmentsConfig
 	recaller         durable.MemoryRecaller
 	pricing          execpkg.PricingCatalog
 	projectReadCheck access.ProjectReadCheck
@@ -32,8 +34,13 @@ type Service struct {
 	collections sync.Map // agentID → artifact collection ID
 }
 
-func NewService(store *durable.Store, artifact client.ArtifactStore) *Service {
+func NewService(store *durable.Store, artifact client.ArtifactOperations) *Service {
 	return &Service{store: store, artifact: artifact}
+}
+
+func (s *Service) WithAttachments(cfg config.AttachmentsConfig) *Service {
+	s.attachments = cfg
+	return s
 }
 
 func (s *Service) WithBrowserEnabled(enabled bool) *Service {
@@ -157,17 +164,18 @@ func (s *Service) prepareChat(
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
 	cmd := execpkg.SubmitCommand{
-		Owner:        owner,
-		RequestKey:   key,
-		RequestHash:  hash,
-		TTL:          ttl,
-		MaxAttempts:  maxAttempts,
-		Kind:         execpkg.SubmitChat,
-		Attachments:  attachments,
-		SessionID:    session,
-		Query:        query,
-		Memory:       normalizeMemorySelection(memorySelection),
-		MemoryFilter: filter,
+		ExecutionSpec: execpkg.ExecutionSpec{DirectArtifactAttachments: s.attachments.ArtifactDirectEnabled},
+		Owner:         owner,
+		RequestKey:    key,
+		RequestHash:   hash,
+		TTL:           ttl,
+		MaxAttempts:   maxAttempts,
+		Kind:          execpkg.SubmitChat,
+		Attachments:   attachments,
+		SessionID:     session,
+		Query:         query,
+		Memory:        normalizeMemorySelection(memorySelection),
+		MemoryFilter:  filter,
 	}
 	cmd.PricingSnapshot, err = s.pricing.Freeze(config.Model)
 	if err != nil {
@@ -239,6 +247,8 @@ func (s *Service) SubmitApplication(
 	if err := execpkg.ValidateSubmittedAttachments(spec.Attachments); err != nil {
 		return nil, false, err
 	}
+	// The server-owned gate does not participate in the caller's request hash.
+	spec.DirectArtifactAttachments = false
 	hash := applicationRequestHash(spec, ttl, memorySelection, filter)
 	if run, err := s.replay(ctx, owner, key, hash); err != nil || run != nil {
 		return run, false, err
@@ -248,6 +258,7 @@ func (s *Service) SubmitApplication(
 		return nil, false, err
 	}
 	spec.Attachments = attachments
+	spec.DirectArtifactAttachments = s.attachments.ArtifactDirectEnabled
 	db := s.store.DB().WithContext(ctx)
 	agentRow, err := table.GetAgent(db, owner, spec.AgentID)
 	if err != nil {

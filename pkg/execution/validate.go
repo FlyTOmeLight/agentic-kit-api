@@ -176,7 +176,8 @@ func validAttachmentURI(raw string, kind AttachmentKind) bool {
 	case strings.HasPrefix(raw, "artifact://"):
 		return u.Path != ""
 	case strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://"):
-		return (kind != AttachmentImage && kind != AttachmentVideo) || mediaurl.IsPublicHTTPS(u)
+		return !mediaurl.HasAttachmentCredentials(u) &&
+			((kind != AttachmentImage && kind != AttachmentVideo) || mediaurl.IsPublicHTTPS(u))
 	default:
 		return false
 	}

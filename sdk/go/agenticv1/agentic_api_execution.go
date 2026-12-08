@@ -1,9 +1,22 @@
 package agenticv1
 
 import (
+	"time"
+
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/workspace"
 )
+
+// RunAttachmentAccess contains the short-lived URL or validated inline bytes.
+type RunAttachmentAccess struct {
+	Delivery  string    `json:"delivery"`
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	MediaType string    `json:"mediaType"`
+	Name      string    `json:"name"`
+	SizeBytes int64     `json:"sizeBytes"`
+	Data      []byte    `json:"-"`
+}
 
 type Scope = workspace.Scope
 

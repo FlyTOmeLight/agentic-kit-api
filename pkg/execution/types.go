@@ -107,10 +107,11 @@ type SkillFileContent struct {
 
 // Spec is an immutable snapshot. Credentials are environment references, never secret values.
 type Spec struct {
-	Browser         *agent.BrowserPolicy `json:"browser,omitempty"`
-	Attachments     []Attachment         `json:"attachments,omitempty"`
-	PricingFrozen   bool                 `json:"pricingFrozen,omitempty"`
-	PricingSnapshot *PricingSnapshot     `json:"pricingSnapshot,omitempty"`
+	DirectArtifactAttachments bool                 `json:"directArtifactAttachments,omitempty"`
+	Browser                   *agent.BrowserPolicy `json:"browser,omitempty"`
+	Attachments               []Attachment         `json:"attachments,omitempty"`
+	PricingFrozen             bool                 `json:"pricingFrozen,omitempty"`
+	PricingSnapshot           *PricingSnapshot     `json:"pricingSnapshot,omitempty"`
 
 	Toolsets   []string           `json:"toolsets,omitempty"`
 	Filesystem *FilesystemBinding `json:"filesystem,omitempty"`
@@ -356,6 +357,9 @@ type SessionMessage struct {
 // ExecutionSpec references an immutable published Agent. Applications supply
 // business input and scope; they cannot replace its model, prompt or tools.
 type ExecutionSpec struct {
+	// DirectArtifactAttachments is assigned by the API at submission.
+	DirectArtifactAttachments bool `json:"directArtifactAttachments,omitempty"`
+
 	Attachments  []Attachment       `json:"attachments,omitempty"`
 	Filesystem   *FilesystemBinding `json:"filesystem,omitempty"`
 	Scope        *workspace.Scope   `json:"scope"`

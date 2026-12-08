@@ -84,6 +84,22 @@ spec:
               value: {{ .Values.artifact.timeoutSeconds | quote }}
             - name: ARTIFACT_MAX_PAYLOAD_BYTES
               value: {{ .Values.artifact.maxPayloadBytes | quote }}
+            {{- with .Values.worker.allowedServices }}
+            - name: WORKER_ALLOWED_SERVICES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- if ne .Values.attachments.artifactDirectEnabled nil }}
+            - name: ATTACHMENTS_ARTIFACT_DIRECT_ENABLED
+              value: {{ .Values.attachments.artifactDirectEnabled | quote }}
+            {{- end }}
+            {{- with .Values.attachments.presignedPublicOrigins }}
+            - name: ATTACHMENTS_PRESIGNED_PUBLIC_ORIGINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- if ne .Values.attachments.presignTTLSeconds nil }}
+            - name: ATTACHMENTS_PRESIGN_TTL_SECONDS
+              value: {{ .Values.attachments.presignTTLSeconds | quote }}
+            {{- end }}
             {{- if .Values.sandbox.enabled }}
             - name: KUBECACHEDIR
               value: /var/cache/agentic-kit

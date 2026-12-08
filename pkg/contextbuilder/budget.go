@@ -142,6 +142,8 @@ func measureMessages(counter Counter, messages []Message) measurement {
 				total.tokens += 1024
 			case "video":
 				total.tokens += 2048
+			case "document":
+				total.tokens += 4096
 			}
 		}
 	}

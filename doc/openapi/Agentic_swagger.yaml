@@ -99,6 +99,8 @@ definitions:
       contextWindow:
         type: integer
       inputModalities:
+        description: An empty list accepts text and image. Native PDF input requires
+          document.
         items:
           type: string
         type: array
@@ -159,6 +161,27 @@ definitions:
         type: string
       url:
         type: string
+    type: object
+  agenticv1.AccessRunAttachmentRequest:
+    properties:
+      artifactURI:
+        maxLength: 2048
+        type: string
+      epoch:
+        minimum: 1
+        type: integer
+      mode:
+        enum:
+        - auto
+        - inline
+        type: string
+      workerID:
+        maxLength: 128
+        type: string
+    required:
+    - artifactURI
+    - epoch
+    - workerID
     type: object
   agenticv1.Agent:
     properties:
@@ -293,6 +316,9 @@ definitions:
         items:
           $ref: '#/definitions/execution.Attachment'
         type: array
+      directArtifactAttachments:
+        description: DirectArtifactAttachments is assigned by the API at submission.
+        type: boolean
       filesystem:
         $ref: '#/definitions/execution.FilesystemBinding'
       goalID:
@@ -530,6 +556,21 @@ definitions:
       waitingKind:
         type: string
       waitingStep:
+        type: string
+    type: object
+  agenticv1.RunAttachmentAccess:
+    properties:
+      delivery:
+        type: string
+      expiresAt:
+        type: string
+      mediaType:
+        type: string
+      name:
+        type: string
+      sizeBytes:
+        type: integer
+      url:
         type: string
     type: object
   agenticv1.RunTrace:
@@ -2321,6 +2362,97 @@ paths:
       summary: 巡检 SaveBlocked 沙箱
       tags:
       - Ops
+  /internal/v1/worker/runs/{id}/attachments/access:
+    post:
+      consumes:
+      - application/json
+      description: 按 Content-Type 区分两种 200 响应：delivery=url 返回 application/json（agenticv1.RunAttachmentAccess）；delivery=inline
+        返回 application/octet-stream 原始字节并附带 X-Attachment-* 与 Content-Length 响应头。通用客户端须先检查
+        Content-Type，不可无条件按 JSON 解码。
+      parameters:
+      - description: Run ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: JSON 请求
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/agenticv1.AccessRunAttachmentRequest'
+      produces:
+      - application/json
+      - application/octet-stream
+      responses:
+        "200":
+          description: delivery=url 时返回 JSON；delivery=inline 时返回 application/octet-stream
+            原始字节与 X-Attachment-* 头
+          headers:
+            Cache-Control:
+              description: no-store
+              type: string
+            Content-Length:
+              description: 内联响应字节数
+              type: integer
+            X-Attachment-Delivery:
+              description: inline
+              type: string
+            X-Attachment-Media-Type:
+              description: 原始媒体类型
+              type: string
+            X-Attachment-Name:
+              description: 路径转义后的文件名
+              type: string
+            X-Attachment-Size-Bytes:
+              description: 文件字节数
+              type: integer
+          schema:
+            $ref: '#/definitions/agenticv1.RunAttachmentAccess'
+        "400":
+          description: 参数或附件格式无效
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "401":
+          description: 服务身份校验失败
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: 服务白名单或 Run 门控未启用
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "404":
+          description: 接口关闭或附件不在冻结清单中
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "409":
+          description: 租约失效
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "503":
+          description: Artifact 或对象存储暂不可用
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 访问冻结的 Artifact 附件
+      tags:
+      - Run
+      x-response-content-types:
+        "200":
+          application/json:
+            delivery: url
+            schema: '#/definitions/agenticv1.RunAttachmentAccess'
+          application/octet-stream:
+            delivery: inline
+            headers:
+            - X-Attachment-Delivery
+            - X-Attachment-Media-Type
+            - X-Attachment-Name
+            - X-Attachment-Size-Bytes
+            - Content-Length
+            schema:
+              type: file
   /internal/v1/worker/runs/{id}/skills/read:
     post:
       consumes:

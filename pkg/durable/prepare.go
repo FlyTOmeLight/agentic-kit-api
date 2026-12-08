@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/mediaurl"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
@@ -62,6 +63,7 @@ func PrepareChatSubmission(
 			return execution.PreparedSubmission{}, ErrInvalid
 		}
 		spec := execution.CompileRunSpec(config, agentID, version, facts.Query, nil, nil, facts.Attachments...)
+		spec.DirectArtifactAttachments = facts.ExecutionSpec.DirectArtifactAttachments
 		spec.PricingSnapshot = facts.PricingSnapshot
 		spec.Skills = execution.CloneSkills(facts.Skills)
 		spec.SubAgents = execution.CloneSubAgents(facts.SubAgents)
@@ -121,6 +123,7 @@ func PrepareApplicationSubmission(
 			input.Scope,
 			input.Filesystem,
 			attachments...)
+		spec.DirectArtifactAttachments = input.DirectArtifactAttachments
 		spec.PricingSnapshot = facts.PricingSnapshot
 		spec.Skills = execution.CloneSkills(facts.Skills)
 		spec.SubAgents = execution.CloneSubAgents(facts.SubAgents)
@@ -565,16 +568,23 @@ func freezeContextMaterials(
 		budget.CounterVersion = contextbuilder.CJKWeightedCounterVersion
 		budget.MaxToolResultBytes = max(128, min(budget.MaxToolResultBytes, budget.InputTokenLimit()/2))
 	}
+	files = slices.Clone(files)
+	for i := range files {
+		if files[i].Source == "attachment" {
+			files[i].URI = mediaurl.RedactAttachmentCredentials(files[i].URI)
+		}
+	}
 	snapshot := contextbuilder.Snapshot{
 		MemoryMode: memoryModeFromSelection(selection, materials),
 		Materials: contextbuilder.FrozenMaterials{
-			SystemInstruction: spec.SystemPrompt,
-			BaseSummary:       baseSummary,
-			Tools:             contextTools(spec.Tools),
-			Memory:            materials,
-			History:           history,
-			FileIndex:         files,
-			Skills:            contextSkills(spec.Skills),
+			SystemInstruction:         spec.SystemPrompt,
+			BaseSummary:               baseSummary,
+			Tools:                     contextTools(spec.Tools),
+			Memory:                    materials,
+			History:                   history,
+			FileIndex:                 files,
+			Skills:                    contextSkills(spec.Skills),
+			DirectArtifactAttachments: spec.DirectArtifactAttachments,
 		},
 		Policy: contextbuilder.Policy{
 			Version:               contextbuilder.PolicyVersionV4,
@@ -596,10 +606,11 @@ func freezeContextMaterials(
 				Attachments: contextAttachments(spec.Attachments),
 			},
 		},
-		DirectModalities: spec.Model.InputModalities,
-		Policy:           snapshot.Policy,
-		Budget:           budget,
-		Counter:          counter,
+		DirectArtifactAttachments: spec.DirectArtifactAttachments,
+		DirectModalities:          spec.Model.InputModalities,
+		Policy:                    snapshot.Policy,
+		Budget:                    budget,
+		Counter:                   counter,
 	}); err != nil {
 		return execution.ContextSnapshot{}, err
 	}

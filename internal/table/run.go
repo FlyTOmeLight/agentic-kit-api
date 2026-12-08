@@ -14,10 +14,11 @@ import (
 
 // ExecutionSnapshot stores the immutable configuration accepted for a run.
 type ExecutionSnapshot struct {
-	Browser         *agent.BrowserPolicy       `json:"browser,omitempty"`
-	Attachments     []execution.Attachment     `json:"attachments,omitempty"`
-	PricingFrozen   bool                       `json:"pricingFrozen,omitempty"`
-	PricingSnapshot *execution.PricingSnapshot `json:"pricingSnapshot,omitempty"`
+	DirectArtifactAttachments bool                       `json:"directArtifactAttachments,omitempty"`
+	Browser                   *agent.BrowserPolicy       `json:"browser,omitempty"`
+	Attachments               []execution.Attachment     `json:"attachments,omitempty"`
+	PricingFrozen             bool                       `json:"pricingFrozen,omitempty"`
+	PricingSnapshot           *execution.PricingSnapshot `json:"pricingSnapshot,omitempty"`
 
 	Toolsets   []string                     `json:"toolsets,omitempty"`
 	Filesystem *execution.FilesystemBinding `json:"filesystem,omitempty"`

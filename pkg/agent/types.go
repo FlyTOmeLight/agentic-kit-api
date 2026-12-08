@@ -24,15 +24,17 @@ const (
 )
 
 type ModelSpec struct {
+	// An empty list accepts text and image. Native PDF input requires document.
 	InputModalities []string `json:"inputModalities,omitempty"`
-	Temperature     *float32 `json:"temperature,omitempty"`
-	TopP            *float32 `json:"topP,omitempty"`
-	MaxTokens       *int     `json:"maxTokens,omitempty"`
-	Stream          *bool    `json:"stream,omitempty"`
-	ContextWindow   int64    `json:"contextWindow,omitempty"`
-	Name            string   `json:"name"`
-	BaseURL         string   `json:"baseURL"`
-	APIKeyEnv       string   `json:"apiKeyEnv"`
+
+	Temperature   *float32 `json:"temperature,omitempty"`
+	TopP          *float32 `json:"topP,omitempty"`
+	MaxTokens     *int     `json:"maxTokens,omitempty"`
+	Stream        *bool    `json:"stream,omitempty"`
+	ContextWindow int64    `json:"contextWindow,omitempty"`
+	Name          string   `json:"name"`
+	BaseURL       string   `json:"baseURL"`
+	APIKeyEnv     string   `json:"apiKeyEnv"`
 }
 
 // Streaming reports whether model calls should use upstream SSE streaming.

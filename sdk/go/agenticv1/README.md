@@ -117,6 +117,11 @@ func NewConversation(sessions sdk.SessionAPI) *Conversation {
 
 `Client.Executions` 提供 Submit、CheckLease 与 ReadSkillFile，使用 SubmitExecutionRequest / ExecutionSpec / Scope 与 ReadSkillFileRequest / SkillFileContent。先通过 Agents 创建并发布定义，再调用 Executions.Submit；同一应用任务跨轮复用 Session。Submit 的幂等键与不可变快照重试语义和服务端一致。内部 execution/goal/lease 路由仅在配置 propagation 服务白名单时注册，由 Forge `MiddlewareInternalPropagation` 校验服务 Authorization 及目标身份；调用方需携带 `x-impersonate-target-tenant-id`、`x-impersonate-target-user-id` 和可选 `x-impersonate-target-project-id`，并使 ExecutionSpec 的 tenant/project 与已验证 scope 一致。浏览器用户不得持有服务凭据。Run.Scope 记录提交时的业务上下文，不替代每次敏感操作的动态授权。`Executions.ReadSkillFile` 对应 `POST /internal/v1/worker/runs/{id}/skills/read`，仅在服务端配置 `[Worker].AllowedServices` 时注册，供 worker 凭有效任务租约按需读取冻结 Skill 文件。
 
+`Executions.AccessAttachment(ctx, &sdk.AccessRunAttachmentRequest{ID: runID, WorkerID: workerID, Epoch: epoch, ArtifactURI: uri})` 凭活动租约访问 Run 中已冻结的 Artifact 文件。需启用 API 的 `[Attachments].ArtifactDirectEnabled`，并使用有 Worker 访问权限的服务凭据。
+
+- `Mode` 默认为 `auto`。若返回 `Delivery == "url"`，在 `ExpiresAt` 前使用该 `URL`。URL 含临时访问权限，应按凭据处理。
+- 指定 `Mode: "inline"` 时，返回 `Delivery == "inline"` 和 `Data` 原始字节。PDF 与未获公网签名授权的存储也使用此模式。SDK 从 HTTP 响应流读取，校验媒体类型以及长度头和实际字节数，单次最多 20 MiB。SDK 关闭 HTTP 响应体。
+
 ## 沙箱检查点恢复
 
 沙箱路由仅在配置 `Sandbox.AllowedServices` 并装配服务认证时注册；申请的 tenant/owner 来自可信调用方请求体，不从 Forge 用户 scope 推导。`Sandboxes.Acquire` 的 `RequiredSave` 开启必要保存保护；`RestoreFromSandboxID` 指定已保存、销毁的来源沙箱。服务端依据新 Run 冻结的 Sandbox 文件系统配置校验来源和 Profile；SDK 不接受检查点目录路径。恢复成功后才返回 Active 和 lease，`Sandbox.ResumeCheckpoint` 返回实际恢复的检查点。

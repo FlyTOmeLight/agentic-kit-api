@@ -62,7 +62,7 @@ func New(
 	log *logger.Logger,
 	store *durable.Store,
 	cache frameworkredis.Redis,
-	artifact client.ArtifactStore,
+	artifact client.ArtifactOperations,
 	archive appmemory.Archiver,
 	authentication Authentication,
 ) (*API, error) {
@@ -71,6 +71,13 @@ func New(
 	}
 	if log == nil || store == nil || cache == nil || artifact == nil {
 		return nil, errors.New("API requires logger, store, Redis and artifact client")
+	}
+	attachments, err := cfg.ResolveAttachments()
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := artifact.(client.ArtifactStore); attachments.ArtifactDirectEnabled && !ok {
+		return nil, errors.New("API requires an attachment-capable Artifact client")
 	}
 	if len(authentication.User) == 0 {
 		return nil, errors.New("API requires user authentication")
@@ -117,7 +124,7 @@ func New(
 		cfg.Callback,
 		authentication,
 		cfg.Pricing,
-		cfg.Browser.Enabled,
+		routeOptions{browserEnabled: cfg.Browser.Enabled, attachments: attachments},
 	)
 	return a, nil
 }
@@ -130,7 +137,7 @@ func NewWithSandbox(
 	log *logger.Logger,
 	store *durable.Store,
 	cache frameworkredis.Redis,
-	artifact client.ArtifactStore,
+	artifact client.ArtifactOperations,
 	archive appmemory.Archiver,
 	db *gorm.DB,
 	authentication Authentication,
@@ -140,6 +147,10 @@ func NewWithSandbox(
 		return nil, err
 	}
 	if err := cfg.ValidateBrowser(); err != nil {
+		return nil, err
+	}
+	attachments, err := cfg.ResolveAttachments()
+	if err != nil {
 		return nil, err
 	}
 	sandboxStore := sandboxcenter.NewStore(db).WithBrowserEnabled(cfg.Browser.Enabled)
@@ -180,7 +191,7 @@ func NewWithSandbox(
 		cfg.Callback,
 		a.routes.authentication,
 		cfg.Pricing,
-		cfg.Browser.Enabled,
+		routeOptions{browserEnabled: cfg.Browser.Enabled, attachments: attachments},
 	)
 	if provider != nil && cfg.Sandbox.CheckpointImage != "" {
 		checkpoints := sandboxcenter.NewService(sandboxStore, provider).

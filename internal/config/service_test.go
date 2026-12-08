@@ -97,6 +97,74 @@ func TestShippedConfigLoadsCheckpointPVC(t *testing.T) {
 	}
 }
 
+func TestAttachmentAccessConfiguration(t *testing.T) {
+	path := filepath.Join("..", "..", "conf", "server", "config.toml")
+	t.Setenv("WORKER_ALLOWED_SERVICES", "")
+	t.Setenv("ATTACHMENTS_ARTIFACT_DIRECT_ENABLED", "bad bool")
+	t.Setenv("ATTACHMENTS_PRESIGN_TTL_SECONDS", "bad int")
+	t.Setenv("ATTACHMENTS_PRESIGNED_PUBLIC_ORIGINS", "")
+	t.Setenv("TENANT_ENDPOINT", "https://tenant.example.test")
+	t.Setenv("TENANT_SERVICE_API_KEY", "test-service-key-at-least-32-characters")
+	cfg, err := Load(path)
+	if err != nil || cfg.ValidateAPI() != nil {
+		t.Fatalf("disabled config with unused env values: load=%v, validate=%v", err, cfg.ValidateAPI())
+	}
+	got, err := cfg.ResolveAttachments()
+	if err != nil || got.ArtifactDirectEnabled || got.PresignTTLSeconds != 0 ||
+		len(got.PresignedPublicOrigins) != 0 {
+		t.Fatalf("disabled attachments = %+v, %v", got, err)
+	}
+	t.Setenv("ATTACHMENTS_ARTIFACT_DIRECT_ENABLED", "true")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cfg.ValidateAPI(); err == nil || !strings.Contains(err.Error(), "Worker.AllowedServices") {
+		t.Fatalf("expected worker allowlist error, got %v", err)
+	}
+	t.Setenv("WORKER_ALLOWED_SERVICES", "worker")
+	t.Setenv("ATTACHMENTS_PRESIGN_TTL_SECONDS", "30")
+	t.Setenv("ATTACHMENTS_PRESIGNED_PUBLIC_ORIGINS", "https://cdn.example.test,https://media.example.test:4430")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = cfg.ResolveAttachments()
+	if err != nil || !got.ArtifactDirectEnabled || got.PresignTTLSeconds != 30 ||
+		len(got.PresignedPublicOrigins) != 2 {
+		t.Fatalf("enabled attachments = %+v, %v", got, err)
+	}
+	for _, tc := range []struct {
+		name    string
+		origins []string
+		ttl     int
+	}{
+		{name: "empty", origins: []string{""}},
+		{name: "duplicate", origins: []string{"https://example.test", "https://EXAMPLE.test:443"}},
+		{name: "private", origins: []string{"https://127.0.0.1"}},
+		{name: "http", origins: []string{"http://example.test"}},
+		{name: "path", origins: []string{"https://example.test/"}},
+		{name: "userinfo", origins: []string{"https://user@example.test"}},
+		{name: "query", origins: []string{"https://example.test?"}},
+		{name: "fragment", origins: []string{"https://example.test#"}},
+		{name: "bad port", origins: []string{"https://example.test:65536"}},
+		{name: "ttl low", ttl: 29},
+		{name: "ttl high", ttl: 301},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := cfg
+			candidate.Attachments = AttachmentsConfig{
+				ArtifactDirectEnabled:  true,
+				PresignedPublicOrigins: tc.origins,
+				PresignTTLSeconds:      tc.ttl,
+			}
+			if err := candidate.ValidateAPI(); err == nil {
+				t.Fatal("invalid attachment configuration accepted")
+			}
+		})
+	}
+}
+
 func TestOpsAllowlist(t *testing.T) {
 	t.Setenv("TENANT_ENDPOINT", "https://tenant.example.test")
 	t.Setenv("TENANT_SERVICE_API_KEY", "test-service-key-at-least-32-characters")

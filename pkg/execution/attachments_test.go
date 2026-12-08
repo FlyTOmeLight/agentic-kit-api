@@ -89,6 +89,9 @@ func TestAttachmentValidation(t *testing.T) {
 		"https://0x7f000001/p.jpg",
 		"https://127.1/p.jpg",
 		"https://0177.0.0.1/p.jpg",
+		"https://assets.example/p.jpg?X-Amz-Signature=deadbeef",
+		"https://assets.example/p.jpg?token=secret",
+		"https://assets.example/p.jpg?sv=2022-11-02&se=2030-01-01",
 	} {
 		t.Run(uri, func(t *testing.T) {
 			a := image
@@ -97,6 +100,16 @@ func TestAttachmentValidation(t *testing.T) {
 			v := Attachment{Kind: AttachmentVideo, Name: "clip.mp4", MediaType: "video/mp4", URI: uri}
 			assertAttachmentValidation(t, []Attachment{v}, false, false)
 		})
+	}
+	for _, docURI := range []string{
+		"https://docs.example/spec.pdf?X-Amz-Signature=abc",
+		"https://docs.example/spec.pdf?sig=short",
+		"http://docs.example/spec.pdf?token=secret",
+		"https://docs.example/spec.pdf?sv=2022-11-02&sp=r",
+	} {
+		assertAttachmentValidation(t, []Attachment{{
+			Kind: AttachmentDocument, Name: "spec.pdf", MediaType: "application/pdf", URI: docURI,
+		}}, false, false)
 	}
 	assertAttachmentValidation(t, []Attachment{
 		{

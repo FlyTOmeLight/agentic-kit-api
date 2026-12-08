@@ -95,7 +95,16 @@ Timeout = 5000
 # Optional service allowlist for trusted worker control-plane callbacks
 # (e.g. on-demand read of frozen skill files). Empty disables those routes.
 [Worker]
-AllowedServices = []
+AllowedServices = "${env:WORKER_ALLOWED_SERVICES:}"
+
+[Attachments]
+ArtifactDirectEnabled = false
+PresignedPublicOrigins = []
+PresignTTLSeconds = 0
+ArtifactDirectEnabledEnv = "${env:ATTACHMENTS_ARTIFACT_DIRECT_ENABLED:}"
+# Comma-separated exact HTTPS origins. Empty uses the configured TOML list.
+PresignedPublicOriginsEnv = "${env:ATTACHMENTS_PRESIGNED_PUBLIC_ORIGINS:}"
+PresignTTLSecondsEnv = "${env:ATTACHMENTS_PRESIGN_TTL_SECONDS:}"
 
 # Enable read-only inspection with a dedicated service identity.
 # [Ops]

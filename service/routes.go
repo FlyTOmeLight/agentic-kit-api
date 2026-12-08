@@ -22,46 +22,58 @@ import (
 )
 
 type routes struct {
-	agent           *agent.Controller
-	session         *session.Controller
-	run             *run.Controller
-	memory          *appmemory.Controller
-	memoryRecovery  pendingResumer
-	sandbox         *sandboxcenter.Controller
-	sandboxStore    *sandboxcenter.Store
-	authentication  Authentication
-	callbackEnabled bool
+	agent                   *agent.Controller
+	session                 *session.Controller
+	run                     *run.Controller
+	memory                  *appmemory.Controller
+	memoryRecovery          pendingResumer
+	sandbox                 *sandboxcenter.Controller
+	sandboxStore            *sandboxcenter.Store
+	authentication          Authentication
+	callbackEnabled         bool
+	attachmentAccessEnabled bool
+}
+
+type routeOptions struct {
+	attachments    config.AttachmentsConfig
+	browserEnabled bool
 }
 
 func newRoutes(
 	store *durable.Store,
 	cache frameworkredis.Redis,
-	artifact client.ArtifactStore,
+	artifact client.ArtifactOperations,
 	archive appmemory.Archiver,
 	sandboxStore *sandboxcenter.Store,
 	sandboxProvider *sandboxcenter.Provider,
 	callbackCfg config.CallbackConfig,
 	authentication Authentication,
 	pricing execution.PricingCatalog,
-	browserEnabled ...bool,
+	options ...routeOptions,
 ) *routes {
+	var cfg routeOptions
+	if len(options) > 0 {
+		cfg = options[0]
+	}
 	exec := appexec.NewService(store, artifact).WithPricing(pricing).
-		WithBrowserEnabled(len(browserEnabled) > 0 && browserEnabled[0])
+		WithBrowserEnabled(cfg.browserEnabled).
+		WithAttachments(cfg.attachments)
 	memorySvc := appmemory.NewService(store.DB(), archive).
 		WithProjectReadCheck(authentication.ProjectRead).
 		WithProjectWriteCheck(authentication.ProjectWrite)
 	exec = exec.WithMemoryRecaller(memorySvc).WithProjectReadCheck(authentication.ProjectRead)
 	r := &routes{
-		agent: agent.NewController(agent.NewService(store.DB(), artifact, browserEnabled...)),
+		agent: agent.NewController(agent.NewService(store.DB(), artifact, cfg.browserEnabled)),
 		session: session.NewController(
 			session.NewServiceWithProjectRead(store, exec, authentication.ProjectRead),
 		),
-		run:             run.NewController(store, exec, cache, callbackCfg),
-		memory:          appmemory.NewController(memorySvc),
-		sandboxStore:    sandboxStore,
-		memoryRecovery:  memorySvc,
-		authentication:  authentication,
-		callbackEnabled: callbackCfg.Enabled,
+		run:                     run.NewController(store, exec, cache, callbackCfg),
+		memory:                  appmemory.NewController(memorySvc),
+		sandboxStore:            sandboxStore,
+		memoryRecovery:          memorySvc,
+		authentication:          authentication,
+		callbackEnabled:         callbackCfg.Enabled,
+		attachmentAccessEnabled: cfg.attachments.ArtifactDirectEnabled,
 	}
 	if sandboxProvider != nil {
 		r.sandbox = sandboxcenter.NewController(sandboxcenter.NewService(sandboxStore, sandboxProvider))
@@ -100,7 +112,7 @@ func (r *routes) register(router *core.RouterGroup) {
 		}
 	}
 	if len(r.authentication.Worker) > 0 {
-		r.run.RegisterWorkerRoutes(router.Group("", r.authentication.Worker...))
+		r.run.RegisterWorkerRoutes(router, r.attachmentAccessEnabled, r.authentication.Worker...)
 	}
 	if r.memory != nil {
 		r.memory.RegisterRoutes(v1)

@@ -128,6 +128,70 @@ func TestBuildAttachmentProjectionAndUsage(t *testing.T) {
 	}
 }
 
+func TestBuildNativePDFAndFrozenArtifact(t *testing.T) {
+	pdf := Attachment{
+		ID:          "file-1",
+		URI:         "artifact://tenant/version/manual.pdf",
+		ArtifactURI: "artifact://tenant/version/manual.pdf",
+		Kind:        "document",
+		MediaType:   "application/pdf",
+		Name:        "manual.pdf",
+		SizeBytes:   MaxDirectArtifactBytes,
+	}
+	public := pdf
+	public.ID, public.URI, public.ArtifactURI, public.SizeBytes = "", "https://assets.example/manual.pdf", "", 0
+	oversize := pdf
+	oversize.SizeBytes++
+	unresolved := pdf
+	unresolved.ID = ""
+	mismatched := pdf
+	mismatched.ArtifactURI += ".other"
+	for _, a := range []Attachment{oversize, unresolved, mismatched} {
+		if IsDirectMediaAttachmentWithOptions(a, []string{"document"}, true) {
+			t.Fatalf("invalid frozen PDF accepted: %+v", a)
+		}
+	}
+	counter, err := ResolveCounter(CJKWeightedCounterVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := BuildInput{
+		CurrentTurn: []Message{
+			{Role: RoleUser, Content: "Read the PDFs", Attachments: []Attachment{pdf, public}},
+		},
+		Policy:           Policy{Version: PolicyVersionV4},
+		Counter:          counter,
+		DirectModalities: []string{"document"},
+	}
+	for _, enabled := range []bool{false, true} {
+		input.DirectArtifactAttachments = enabled
+		output := mustBuild(t, input)
+		message := output.Messages[len(output.Messages)-1]
+		want := []Attachment{public}
+		if enabled {
+			want = []Attachment{pdf, public}
+		}
+		if !slices.Equal(message.Attachments, want) {
+			t.Fatalf("projected attachments = %+v, want %+v", message.Attachments, want)
+		}
+		var uriBytes int64
+		textTokens := int64(0)
+		textBytes := int64(0)
+		for _, m := range output.Messages {
+			used := measureText(counter, messageText(m))
+			textTokens += used.tokens
+			textBytes += used.bytes
+		}
+		for _, a := range want {
+			uriBytes += int64(len(a.URI))
+		}
+		if output.Usage.InputTokens != textTokens+4096*int64(len(want)) ||
+			output.Usage.InputBytes != textBytes+uriBytes {
+			t.Fatalf("attachment usage = %+v", output.Usage)
+		}
+	}
+}
+
 func TestRenderFileIndexBoundsAndNewestWins(t *testing.T) {
 	frozen := []FileIndexEntry{
 		{URI: "/file", Name: "old", Source: "workspace", Action: "written"},
@@ -265,5 +329,33 @@ func TestDecodeSnapshotBeforeAttachments(t *testing.T) {
 	if err != nil || previous.Materials.FileIndex != nil ||
 		previous.Materials.History[0].Messages[0].Attachments != nil {
 		t.Fatalf("snapshot = %+v, err=%v", previous, err)
+	}
+}
+
+func TestAttachmentCredentialRedactionInProjectionAndFileIndex(t *testing.T) {
+	signedPDF := Attachment{
+		Kind:      "document",
+		URI:       "https://docs.example/spec.pdf?X-Amz-Signature=secret-sig&X-Amz-Security-Token=secret-sts",
+		Name:      "spec.pdf",
+		MediaType: "application/pdf",
+		SizeBytes: 1024,
+	}
+	if IsDirectMediaAttachmentWithOptions(signedPDF, []string{"document"}, true) {
+		t.Fatal("credential-bearing PDF URL accepted for direct projection")
+	}
+	meta := FormatAttachmentsMetadata([]Attachment{signedPDF})
+	if strings.Contains(meta, "secret-sig") || strings.Contains(meta, "secret-sts") ||
+		!strings.Contains(meta, `"https://docs.example/spec.pdf"`) {
+		t.Fatalf("metadata leaked credentials: %q", meta)
+	}
+	block, ok := RenderFileIndex([]FileIndexEntry{{
+		URI:    signedPDF.URI,
+		Name:   signedPDF.Name,
+		Source: "attachment",
+		Action: "uploaded",
+	}}, nil)
+	if !ok || strings.Contains(block.Content, "secret-sig") || strings.Contains(block.Content, "secret-sts") ||
+		!strings.Contains(block.Content, `"https://docs.example/spec.pdf"`) {
+		t.Fatalf("file index leaked credentials: %+v", block)
 	}
 }

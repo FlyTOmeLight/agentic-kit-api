@@ -489,15 +489,16 @@ func TestValidateAgentConfigStaticToolLimit(t *testing.T) {
 
 func TestModelInputModalities(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		modalities         []string
-		text, image, video bool
-		wantErr            error
+		name                         string
+		modalities                   []string
+		text, image, video, document bool
+		wantErr                      error
 	}{
 		{name: "omitted", text: true, image: true},
 		{name: "empty", modalities: []string{}, text: true, image: true},
 		{name: "text only", modalities: []string{"text"}, text: true},
 		{name: "video opt in", modalities: []string{"text", "video"}, text: true, video: true},
+		{name: "document opt in", modalities: []string{"text", "document"}, text: true, document: true},
 		{name: "duplicate", modalities: []string{"image", "image"}, wantErr: ErrInvalidConfig},
 		{name: "unknown", modalities: []string{"audio"}, wantErr: ErrInvalidConfig},
 		{name: "case sensitive", modalities: []string{"Image"}, wantErr: ErrInvalidConfig},
@@ -518,6 +519,7 @@ func TestModelInputModalities(t *testing.T) {
 			if model.SupportsInputModality("text") != tc.text ||
 				model.SupportsInputModality("image") != tc.image ||
 				model.SupportsInputModality("video") != tc.video ||
+				model.SupportsInputModality("document") != tc.document ||
 				model.SupportsInputModality("audio") {
 				t.Fatalf("modality support for %v is wrong", tc.modalities)
 			}

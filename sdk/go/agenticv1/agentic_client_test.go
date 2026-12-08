@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,169 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	sdk "github.com/FlyTOmeLight/agentic-kit-api/sdk/go/agenticv1"
 )
+
+func TestAccessAttachmentStreamsAndChecksResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, mediaType, size, length, body, wantDelivery string
+		status                                                  int
+	}{
+		{
+			name: "inline", mode: "inline", mediaType: "application/octet-stream", size: "4", length: "4",
+			body: "\x00\xffAB", wantDelivery: "inline",
+		},
+		{
+			name: "short body", mediaType: "application/octet-stream", size: "8", length: "8", body: "abcd",
+		},
+		{
+			name: "conflicting lengths", mediaType: "application/octet-stream", size: "4", length: "8", body: "abcdefgh",
+		},
+		{
+			name: "over-limit headers", mediaType: "application/octet-stream", size: strconv.Itoa(20<<20 + 1),
+			length: strconv.Itoa(20<<20 + 1),
+		},
+		{
+			name: "url", mediaType: "application/json; charset=utf-8",
+			body:         `{"delivery":"url","url":"https://media.example.test/object?sig=temporary","expiresAt":"2050-12-07T09:00:00Z","mediaType":"image/png","name":"file.png","sizeBytes":4}`,
+			wantDelivery: "url",
+		},
+		{
+			name: "expired url rejected", mediaType: "application/json",
+			body: `{"delivery":"url","url":"https://media.example.test/object?sig=temporary","expiresAt":"2020-01-01T00:00:00Z","mediaType":"image/png","name":"file.png","sizeBytes":4}`,
+		},
+		{
+			name: "error redaction", status: 409, mediaType: "application/json",
+			body: `{"code":"LeaseLost","message":"detail https://media.example.test/object?sig=temporary"}`,
+		},
+		{
+			name: "error redacts non-query secrets", status: 502, mediaType: "application/json",
+			body: `{"code":"X-Amz-Security-Token=leak","message":"Bearer secret-jwt data:image/png;base64,iVBORw0KGgo X-Amz-Security-Token=sts-secret","requestId":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`,
+		},
+		{
+			name: "error redacts raw token in requestId", status: 502, mediaType: "application/json",
+			body: `{"code":"BadGateway","message":"upstream failed","requestId":"raw_bearer_token_abcdef1234567890"}`,
+		},
+		{
+			name: "spoofed LeaseLost on 500 rejected", status: 500, mediaType: "application/json",
+			body: `{"code":"LeaseLost","message":"X-Amz-Signature=deadbeef"}`,
+		},
+		{name: "refuse redirect", status: http.StatusFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/internal/v1/worker/runs/run-1/attachments/access" ||
+					r.Header.Get(
+						"Authorization",
+					) != "Bearer test-token" || r.Method != http.MethodPost {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+				var req sdk.AccessRunAttachmentRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil ||
+					req.WorkerID != "worker" || req.Epoch != 1 || req.ArtifactURI != "artifact://tenant/file" || req.Mode != tc.mode {
+					t.Errorf("unexpected request body: %+v (%v)", req, err)
+				}
+				w.Header().Set("Content-Type", tc.mediaType)
+				if tc.size != "" {
+					w.Header().Set("X-Attachment-Delivery", "inline")
+					w.Header().Set("X-Attachment-Media-Type", "application/pdf")
+					w.Header().Set("X-Attachment-Name", "%E6%96%87%E6%A1%A3.pdf")
+					w.Header().Set("X-Attachment-Size-Bytes", tc.size)
+					w.Header().Set("Content-Length", tc.length)
+				}
+				if tc.status == http.StatusFound {
+					w.Header().Set("Location", "/must-not-follow")
+				}
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
+				}
+				_, _ = io.WriteString(w, tc.body)
+			})
+			got, err := client.Executions.AccessAttachment(t.Context(), &sdk.AccessRunAttachmentRequest{
+				ID:          "run-1",
+				WorkerID:    "worker",
+				Epoch:       1,
+				ArtifactURI: "artifact://tenant/file",
+				Mode:        tc.mode,
+			})
+			if tc.wantDelivery == "" {
+				if err == nil || got != nil ||
+					strings.Contains(err.Error(), "sig=temporary") ||
+					strings.Contains(err.Error(), "secret-jwt") ||
+					strings.Contains(err.Error(), "sts-secret") ||
+					strings.Contains(err.Error(), "iVBORw0KGgo") ||
+					strings.Contains(err.Error(), "deadbeef") {
+					t.Fatalf("invalid response accepted or error leaked secret: %+v, %v", got, err)
+				}
+				if tc.status != 0 {
+					var detail *serrors.Error
+					if !errors.As(err, &detail) || detail.Status != tc.status {
+						t.Fatalf("expected API error status %d, got %v", tc.status, err)
+					}
+					if strings.Contains(detail.Code, "X-Amz-") || detail.RequestID != "" {
+						t.Fatalf("error metadata leaked untrusted value: %+v", detail)
+					}
+					if tc.name == "error redaction" && detail.Code != "LeaseLost" {
+						t.Fatalf("expected LeaseLost on 409, got %+v", detail)
+					}
+					if tc.name == "spoofed LeaseLost on 500 rejected" &&
+						detail.Code == "LeaseLost" {
+						t.Fatalf("spoofed LeaseLost accepted on 500: %+v", detail)
+					}
+				}
+				return
+			}
+			if err != nil || got.Delivery != tc.wantDelivery || got.SizeBytes != 4 {
+				t.Fatalf("attachment access = %+v, %v", got, err)
+			}
+			if got.Delivery == "inline" &&
+				(string(got.Data) != tc.body || got.Name != "文档.pdf" || got.MediaType != "application/pdf") {
+				t.Fatalf("invalid inline attachment: %+v", got)
+			}
+			if got.Delivery == "url" && (got.URL == "" || got.ExpiresAt.IsZero() || got.Data != nil) {
+				t.Fatal("invalid URL attachment")
+			}
+		})
+	}
+}
+
+func TestAccessAttachmentErrorRedactsUUIDAPIKeyEcho(t *testing.T) {
+	const uuidToken = "550e8400-e29b-41d4-a716-446655440000"
+	const safeReqID = "660e8400-e29b-41d4-a716-446655440000"
+	for _, tc := range []struct {
+		name      string
+		hdrReqID  string
+		wantReqID string
+	}{
+		{name: "echoed UUID api key stripped", hdrReqID: uuidToken, wantReqID: ""},
+		{name: "uppercase echoed UUID api key stripped", hdrReqID: strings.ToUpper(uuidToken), wantReqID: ""},
+		{name: "distinct UUID request id kept", hdrReqID: safeReqID, wantReqID: safeReqID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Request-ID", tc.hdrReqID)
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(w, `{"code":"BadGateway","message":"upstream failed"}`)
+			}))
+			t.Cleanup(server.Close)
+			client, err := sdk.NewClient(server.URL, uuidToken, server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			_, err = client.Executions.AccessAttachment(t.Context(), &sdk.AccessRunAttachmentRequest{
+				ID:          "run-1",
+				WorkerID:    "worker",
+				Epoch:       1,
+				ArtifactURI: "artifact://tenant/file",
+			})
+			var detail *serrors.Error
+			if !errors.As(err, &detail) || detail.Status != http.StatusBadGateway ||
+				detail.RequestID != tc.wantReqID {
+				t.Fatalf("got err=%+v (detail=%+v), want RequestID=%q", err, detail, tc.wantReqID)
+			}
+		})
+	}
+}
 
 func newClient(t *testing.T, handler http.HandlerFunc) *sdk.Client {
 	t.Helper()

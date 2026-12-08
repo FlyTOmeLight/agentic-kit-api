@@ -306,9 +306,9 @@ type ResolvedSkill struct {
 	Files       []ResolvedSkillFile
 }
 
-// ArtifactStore serves published Agent configurations, submitted file references,
+// ArtifactOperations serves published Agent configurations, submitted file references,
 // and mounted skill packages.
-type ArtifactStore interface {
+type ArtifactOperations interface {
 	// EnsureCollection idempotently creates the Agent's collection.
 	EnsureCollection(ctx context.Context, identity Identity, agentID string) (string, error)
 
@@ -342,6 +342,12 @@ type ArtifactStore interface {
 
 	// Close releases the underlying transport; called by the assembly layer.
 	Close() error
+}
+
+// ArtifactStore also delivers attachments from a frozen Run under a worker lease.
+type ArtifactStore interface {
+	ArtifactOperations
+	AccessAttachment(context.Context, Identity, AttachmentAccessRequest) (AttachmentAccessResult, error)
 }
 
 type artifactClient struct {

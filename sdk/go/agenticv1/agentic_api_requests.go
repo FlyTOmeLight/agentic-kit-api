@@ -83,6 +83,14 @@ type ReadSkillFileRequest struct {
 	Path     string `json:"path,omitempty" binding:"omitempty,max=512"`
 }
 
+type AccessRunAttachmentRequest struct {
+	ID          string `json:"-" uri:"id" binding:"required,max=128"`
+	WorkerID    string `json:"workerID" binding:"required,max=128"`
+	Epoch       int64  `json:"epoch" binding:"required,min=1"`
+	ArtifactURI string `json:"artifactURI" binding:"required,max=2048"`
+	Mode        string `json:"mode,omitempty" binding:"omitempty,oneof=auto inline"`
+}
+
 type SendMessageResponse struct {
 	Run
 	Created bool `json:"-"`

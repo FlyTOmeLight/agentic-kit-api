@@ -95,7 +95,9 @@ artifact 出站请求统一使用 API 自身的 `Tenant.ServiceAPIKey` 作为 Be
 - `mediaType` 使用小写且无参数的 MIME 类型。图片、音频、视频分别要求 `image/`、`audio/`、`video/`。`uri` 最长 2048 字节，接受无凭据和片段的 HTTP(S) 或 `artifact://` URI，以及无路径穿越的干净绝对路径；其中 `image` 和 `video` 的外部 URL 仅允许公网 `https://`（拒绝 `http://`、单段主机名、`localhost`、`*.local`、`*.internal`、`*.svc`、`*.home.arpa` 及非公网/保留/转换前缀 IP 与非标准数字 IP，防止经模型服务拉取触发 SSRF；该校验不做 DNS 解析，依赖 DNS 指向内网的域名仍需出口网络策略兜底）。API 接收引用和元数据，不接收内嵌文件字节。凡 `uri` 使用 `artifact://` 必须同时提供 `artifactURI`；`artifactURI` 不可与外部 HTTP(S) 或工作区路径 `uri` 混用。
 - 通过 `artifactURI` 提交 Artifact 文件引用时，API 在首次提交和幂等重放前核验 Forge 的用户、tenant、project 及项目 `read` 权限。聊天要求会话属于当前 project，应用要求 `spec.scope.actorID` 等于当前用户。Artifact 按同一身份和个人资源归属解析。返回的 `agent` 和 `agent-memory` 类型一律拒绝，解析须返回 ready 版本及文件清单项。
 - 新请求解析后将 `artifactURI` 与 `uri` 冻结为固定版本的文件 URI。此时可省略 `uri`、`name`、`mediaType`，分别从文件引用、路径末段（缺省回退文件 ID）和清单（忽略 MIME 参数规范化为小写 `type/subtype`）补全。附件按原始顺序参与幂等比较。授权通过的同键重放直接返回已接受的 Run，即使 Artifact 别名已经移动或服务暂时不可用。
-- `model.inputModalities` 随 Agent 发布版本和 Run 冻结，允许 `text`、`image`、`video`，每项至多出现一次。省略或传空数组时支持文本和图片。上下文构建器只在当前首问保留模型支持的公网 `https://` 图片或视频直传项。其他附件以及历史附件使用 `[Attachments]` 元数据。直传的 URL 计入输入字节，图片和视频分别额外计 1024 和 2048 token。文件大小不计入模型输入字节。
+- `model.inputModalities` 随 Agent 发布版本和 Run 冻结，允许 `text`、`image`、`video`、`document`，每项至多出现一次。省略或传空数组时支持文本和图片。
+- 上下文构建器只在当前首问保留模型支持的直传引用。公网 `https://` 图片和视频沿用单个 50 MiB 的提交上限，声明大小可省略。公网 `https://` PDF 需要声明 `document` 模态并使用 `application/pdf`，声明大小可省略，已知大小最多 20 MiB。Artifact 直传需要 Run 启用 `directArtifactAttachments`，文件须是冻结的图片、视频或 PDF，且已知大小在 1 字节到 20 MiB 之间。其余引用和历史附件使用 `[Attachments]` 元数据。
+- 直传引用的 URI 长度计入输入字节，图片、视频和 PDF 分别额外计 1024、2048 和 4096 token。API 冻结的是提交时的公网 HTTPS URI 或固定版本的 `artifact://` URI。Worker 访问取得的短期 URL 与原始字节只存在于访问响应中。
 - 用户消息保存 `attachments`。工具写入或编辑文件时可随工具结果提交 `artifacts`，每项有 `path`、`action`（`written` 或 `edited`），可选 `name`、`mediaType`、`sizeBytes` 和 `provider`（`AIO` 或 `Sandbox`）。工具步骤、结果消息和 checkpoint 在同一事务提交。
 - 上下文的 `files` 固定块合并当前轮和本会话已完成 Run 的文件记录，以来源和 URI 去重，新记录优先。索引不受会话历史压缩游标影响，最多展示 50 条和 4 KiB（按完整行截断），并受本轮上下文预算约束且不会挤掉首问。`[attachment]` 表示附件引用。`[workspace/accessible]` 表示当前 Run 使用同一 AIO 工作区或已确认的沙箱恢复链。`[workspace/historical]` 表示可查到路径记录，但当前工作区未确认可读。索引本身不授予读取权限。子 Run 默认不继承父会话附件与文件索引，需要交接的文件由父 Agent 在子任务描述中显式传递。
 
@@ -260,6 +262,25 @@ Agent 定义先通过 `/v1/agents` 创建、编辑与发布。应用执行必须
 若应用希望在已分叉会话上续跑，可在 `ExecutionSpec` 中传入可选 `sessionID`。该会话须有 `parentSessionID` 并匹配 tenant、project、owner 和 `agentID`。跨项目返回 404，非分叉会话或 Agent 不匹配返回 409。本轮使用 Sandbox 且未显式指定恢复来源时，提交事务检查分支自身的环境。存在 `Preparing` 或 `Active` 时返回 409。分支已有带确认检查点的 `Released` 环境，或已有 `Idle` 环境且它延续了父检查点、持久工作区或 Goal 工作区时，设置 `filesystem.persistWorkspace=true`。无父检查点的临时 `Idle` 工作区可沿用本轮的热复用设置。首次接续父检查点时，校验 `/workspace` 路径及 `profileId`（省略默认 `coding`），再冻结父 `restoreFromSandboxId` 并开启 `persistWorkspace`。中心在申请环境时核对检查点和 profile revision。
 
 上下文文件索引在 `filesystem.idleTTLSeconds > 0` 时标记可热领的同会话工作区产物。开启 `filesystem.persistWorkspace` 或指定 `filesystem.restoreFromSandboxId` 时，也标记对应持久工作区及确认恢复链上的产物。同一 Pod 中较早热复用代际的产物随工作区继续访问。
+
+### Worker 访问冻结附件
+
+`POST /internal/v1/worker/runs/{id}/attachments/access` 使用与 Skill 读取相同的 Worker 服务白名单。默认关闭，启用需要配置 `[Attachments].ArtifactDirectEnabled` 和非空的 `[Worker].AllowedServices`。API 在接受聊天或应用 Run 时冻结 `directArtifactAttachments`。幂等重放沿用原 Run 的门控值。
+
+```json
+{"workerID":"worker-1","epoch":1,"artifactURI":"artifact://tenant/media/versions/v1/photo.jpg","mode":"auto"}
+```
+
+API 使用数据库时间核对 Run 为 Running、Worker 和 epoch 匹配、租约和 Run 截止时间均有效。仅允许访问当前 Run 冻结清单中 URI 和 Artifact URI 均精确匹配的不可变文件。申请 Artifact 下载授权使用 Run 记录的 tenant、project 和 owner。
+
+| 请求与文件条件 | 200 响应 |
+| --- | --- |
+| `auto`（包括省略）且图片或视频的存储 origin 在显式白名单中 | 先校验对象长度和 PNG、JPEG、WebP、GIF 或 MP4 文件头。通过后返回 JSON，包含 `delivery: "url"`、`url`、`expiresAt`、`mediaType`、`name`、`sizeBytes`。 |
+| `inline`、PDF 或存储 origin 未命中白名单 | `application/octet-stream` 原始字节，响应头包含 `X-Attachment-Delivery: inline`、`X-Attachment-Media-Type`、`X-Attachment-Name`（路径转义）、`X-Attachment-Size-Bytes` 和 `Content-Length`。API 读取后校验总字节数与冻结大小一致。 |
+
+`PresignedPublicOrigins` 只接受精确的公网 `https://host[:port]`，空列表时统一返回内联字节。签名前再次按剩余租约、Run 截止时间和存储授权有效期减 10 秒收紧时长，剩余不足 10 秒时拒绝签发。`PresignTTLSeconds` 默认 300 秒，支持 30–300 秒的配置值。部署也可通过 `ATTACHMENTS_ARTIFACT_DIRECT_ENABLED`、`ATTACHMENTS_PRESIGNED_PUBLIC_ORIGINS`、`ATTACHMENTS_PRESIGN_TTL_SECONDS` 和 `WORKER_ALLOWED_SERVICES` 配置，列表使用逗号分隔。
+
+响应使用 `Cache-Control: no-store`。接口关闭或附件未在冻结清单中时返回 404，服务未获授权或 Run 的门控未启用时返回 403，租约失效时返回 409，未知模式或文件校验失败时返回 400，存储依赖故障或签名剩余时间不足时返回 503。
 
 ### 会话分支（Session Fork）
 

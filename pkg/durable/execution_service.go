@@ -10,7 +10,80 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/contextbuilder"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 )
+
+var ErrForbidden = errors.New("attachment access forbidden")
+
+type AuthorizedAttachmentAccess struct {
+	RunID      string
+	TenantID   string
+	ProjectID  string
+	OwnerID    string
+	Now        time.Time
+	LeaseUntil time.Time
+	Deadline   time.Time
+	Attachment execution.Attachment
+}
+
+// AuthorizeAttachmentAccess checks the database lease and matches an immutable
+// attachment by exact URI in the accepted Run spec.
+func (s *Store) AuthorizeAttachmentAccess(
+	ctx context.Context,
+	runID, workerID string,
+	epoch int64,
+	artifactURI string,
+) (*AuthorizedAttachmentAccess, error) {
+	if runID == "" || workerID == "" || epoch < 1 || !strings.HasPrefix(artifactURI, "artifact://") {
+		return nil, ErrInvalid
+	}
+	var row struct {
+		table.Run
+		CheckedAt time.Time `gorm:"column:checked_at"`
+	}
+	err := s.db.WithContext(ctx).Model(&table.Run{}).
+		Select("id, tenant_id, project_id, owner_id, lease_until, deadline, spec, clock_timestamp() AS checked_at").
+		Where(
+			"id = ? AND worker_id = ? AND epoch = ? AND status = ? AND lease_until > clock_timestamp() AND deadline > clock_timestamp()",
+			runID, workerID, epoch, Running,
+		).
+		Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrLeaseLost
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row.LeaseUntil == nil || !row.LeaseUntil.After(row.CheckedAt) || !row.Deadline.After(row.CheckedAt) {
+		return nil, ErrLeaseLost
+	}
+	if !row.Spec.DirectArtifactAttachments {
+		return nil, ErrForbidden
+	}
+	for _, a := range row.Spec.Attachments {
+		if a.ArtifactURI != artifactURI || a.URI != artifactURI || a.ID == "" {
+			continue
+		}
+		if a.SizeBytes <= 0 || a.SizeBytes > contextbuilder.MaxDirectArtifactBytes {
+			return nil, ErrInvalid
+		}
+		switch a.Kind {
+		case execution.AttachmentImage, execution.AttachmentVideo:
+		case execution.AttachmentDocument:
+			if a.MediaType != "application/pdf" {
+				return nil, ErrInvalid
+			}
+		default:
+			return nil, ErrInvalid
+		}
+		return &AuthorizedAttachmentAccess{
+			RunID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID,
+			Now: row.CheckedAt, LeaseUntil: *row.LeaseUntil, Deadline: row.Deadline, Attachment: a,
+		}, nil
+	}
+	return nil, ErrNotFound
+}
 
 // CheckExecutionLease uses the database clock and rejects canceled, expired, or old attempts.
 func (s *Store) CheckExecutionLease(ctx context.Context, owner, id string, epoch int64) (bool, error) {

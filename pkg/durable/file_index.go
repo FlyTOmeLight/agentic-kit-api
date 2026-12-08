@@ -3,6 +3,7 @@ package durable
 import (
 	"gorm.io/gorm"
 
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/mediaurl"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/contextbuilder"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
@@ -14,8 +15,15 @@ func contextAttachments(attachments []execution.Attachment) []contextbuilder.Att
 	var converted []contextbuilder.Attachment
 	for _, a := range attachments {
 		converted = append(converted, contextbuilder.Attachment{
-			ID: a.ID, Kind: string(a.Kind), URI: a.URI, Name: a.Name, MediaType: a.MediaType,
-			SizeBytes: a.SizeBytes, ArtifactURI: a.ArtifactURI,
+			ID:        a.ID,
+			Kind:      string(a.Kind),
+			Name:      a.Name,
+			MediaType: a.MediaType,
+			SizeBytes: a.SizeBytes,
+			URI: mediaurl.RedactAttachmentCredentials(
+				a.URI,
+			),
+			ArtifactURI: mediaurl.RedactAttachmentCredentials(a.ArtifactURI),
 		})
 	}
 	return converted
@@ -153,5 +161,13 @@ FROM recent AS r ORDER BY seq DESC, position DESC`
 		reuseSession, requiredSave, sessionWorkspace && requiredSave, sessionWorkspace && requiredSave, restore,
 		session, maxFileIndexCandidateMessages, contextbuilder.MaxFileIndexEntries,
 		provider, endpoint, workspace).Scan(&files).Error
-	return files, err
+	if err != nil {
+		return nil, err
+	}
+	for i := range files {
+		if files[i].Source == "attachment" {
+			files[i].URI = mediaurl.RedactAttachmentCredentials(files[i].URI)
+		}
+	}
+	return files, nil
 }

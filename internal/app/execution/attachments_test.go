@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/client"
+	appconfig "github.com/FlyTOmeLight/agentic-kit-api/internal/config"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/contextbuilder"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
 	execpkg "github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/memory"
@@ -38,12 +40,17 @@ func TestArtifactAttachmentsAuthorizeAndReplay(t *testing.T) {
 	const owner, project = "owner", "project"
 	const alias = "artifact://tenant/media/aliases/latest/photo.jpg"
 	const fixed = "artifact://tenant/media/versions/v1/photo.jpg"
-	for _, chat := range []bool{true, false} {
-		name := "application"
-		if chat {
-			name = "chat"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		chat, enabled bool
+	}{
+		{name: "application disabled"},
+		{name: "application enabled", enabled: true},
+		{name: "chat disabled", chat: true},
+		{name: "chat enabled", chat: true, enabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chat, enabled := tc.chat, tc.enabled
 			store := tenantTestStore(t)
 			scope := access.Scope{TenantID: "tenant", ProjectID: project}
 			ctx := access.WithScope(t.Context(), scope)
@@ -75,6 +82,7 @@ func TestArtifactAttachmentsAuthorizeAndReplay(t *testing.T) {
 			allowed := true
 			checks := 0
 			svc := NewService(store, remote).
+				WithAttachments(appconfig.AttachmentsConfig{ArtifactDirectEnabled: enabled}).
 				WithProjectReadCheck(func(_ context.Context, user string, got access.Scope) (bool, error) {
 					checks++
 					return allowed && user == owner && got == scope, nil
@@ -100,9 +108,10 @@ func TestArtifactAttachmentsAuthorizeAndReplay(t *testing.T) {
 			}
 			query := "inspect the files"
 			spec := execpkg.ExecutionSpec{
-				AgentID:      row.ID,
-				AgentVersion: 1,
-				Query:        query,
+				DirectArtifactAttachments: true, // The caller cannot opt in.
+				AgentID:                   row.ID,
+				AgentVersion:              1,
+				Query:                     query,
 				Scope: &workspace.Scope{
 					TenantID:  scope.TenantID,
 					ProjectID: project,
@@ -202,6 +211,16 @@ func TestArtifactAttachmentsAuthorizeAndReplay(t *testing.T) {
 			if err != nil || !created {
 				t.Fatalf("submit = %+v %v %v", first, created, err)
 			}
+			snapshot, err := contextbuilder.DecodeSnapshot(contextbuilder.Envelope(first.ContextSnapshot))
+			if err != nil || first.Spec.DirectArtifactAttachments != enabled ||
+				snapshot.Materials.DirectArtifactAttachments != enabled {
+				t.Fatalf(
+					"run and context disagree with the server gate: %t, %t, %v",
+					first.Spec.DirectArtifactAttachments,
+					snapshot.Materials.DirectArtifactAttachments,
+					err,
+				)
+			}
 			want := []execpkg.Attachment{
 				{
 					ID:          "manifest-id",
@@ -237,11 +256,14 @@ func TestArtifactAttachmentsAuthorizeAndReplay(t *testing.T) {
 			moved := remote.files[alias]
 			moved.FileURI = "artifact://tenant/media/versions/v2/photo.jpg"
 			remote.files[alias] = moved
+			svc.WithAttachments(appconfig.AttachmentsConfig{ArtifactDirectEnabled: !enabled})
 			for _, downstreamErr := range []error{nil, agent.ErrUnavailable} {
 				remote.err = downstreamErr
 				before := checks
 				replay, created, err := submit(ctx, identity, "key", input)
 				if err != nil || created || replay.ID != first.ID || remote.calls != 1 ||
+					replay.Spec.DirectArtifactAttachments != enabled ||
+					replay.ContextSnapshot.Digest != first.ContextSnapshot.Digest ||
 					checks != before+1 || !slices.Equal(replay.Spec.Attachments, want) {
 					t.Fatalf(
 						"replay = %+v %v %v, resolve calls=%d project checks=%d",
@@ -311,5 +333,171 @@ func TestAttachmentResolutionRevalidatesMetadata(t *testing.T) {
 	if err != nil || len(normalized) != 1 || normalized[0].MediaType != "text/plain" ||
 		normalized[0].Name != "file-2" {
 		t.Fatalf("parameterized MIME normalization = %+v, err=%v", normalized, err)
+	}
+}
+
+type accessAttachmentStore struct {
+	attachmentStore
+	access func(context.Context, client.Identity, client.AttachmentAccessRequest) (client.AttachmentAccessResult, error)
+}
+
+func (a *accessAttachmentStore) AccessAttachment(
+	ctx context.Context,
+	identity client.Identity,
+	req client.AttachmentAccessRequest,
+) (client.AttachmentAccessResult, error) {
+	return a.access(ctx, identity, req)
+}
+
+func TestAccessAttachmentRechecksLeaseAndExpiryAfterFetch(t *testing.T) {
+	store := tenantTestStore(t)
+	const uri = "artifact://tenant/artifacts/media/versions/v1/photo.png"
+	attachment := execpkg.Attachment{
+		ID: "file-1", Kind: execpkg.AttachmentImage, Name: "photo.png", MediaType: "image/png",
+		URI: uri, ArtifactURI: uri, SizeBytes: 12,
+	}
+	createRunning := func(t *testing.T) table.Run {
+		t.Helper()
+		now := time.Now()
+		lease := now.Add(time.Minute)
+		row := table.Run{
+			ID:          durable.NewID(),
+			TenantID:    "tenant",
+			ProjectID:   "project",
+			OwnerID:     "owner",
+			SessionID:   durable.NewID(),
+			RequestKey:  durable.NewID(),
+			RequestHash: "hash",
+			MaxAttempts: 1,
+			Status:      execpkg.Running,
+			WorkerID:    "worker-1",
+			Epoch:       2,
+			Deadline:    now.Add(2 * time.Minute),
+			LeaseUntil:  &lease,
+			Spec: table.ExecutionSnapshot{
+				DirectArtifactAttachments: true,
+				Attachments:               []execpkg.Attachment{attachment},
+			},
+		}
+		if err := store.DB().Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+
+	for _, tc := range []struct {
+		name     string
+		delivery string
+		mutate   func(t *testing.T, row table.Run) (client.AttachmentAccessResult, error)
+		wantErr  error
+	}{
+		{
+			name:     "canceled during inline fetch",
+			delivery: "inline",
+			mutate: func(t *testing.T, row table.Run) (client.AttachmentAccessResult, error) {
+				if err := store.DB().Model(&table.Run{}).Where("id = ?", row.ID).Updates(map[string]any{
+					"status":      execpkg.Canceled,
+					"epoch":       row.Epoch + 1,
+					"worker_id":   "",
+					"lease_until": nil,
+				}).Error; err != nil {
+					t.Fatal(err)
+				}
+				return client.AttachmentAccessResult{Delivery: "inline", Data: []byte("0123456789ab")}, nil
+			},
+			wantErr: durable.ErrLeaseLost,
+		},
+		{
+			name:     "lease expired during storage timeout returns LeaseLost",
+			delivery: "inline",
+			mutate: func(t *testing.T, row table.Run) (client.AttachmentAccessResult, error) {
+				expired := time.Now().Add(-time.Second)
+				if err := store.DB().Model(&table.Run{}).Where("id = ?", row.ID).Updates(map[string]any{
+					"lease_until": expired,
+				}).Error; err != nil {
+					t.Fatal(err)
+				}
+				return client.AttachmentAccessResult{}, agent.ErrUnavailable
+			},
+			wantErr: durable.ErrLeaseLost,
+		},
+		{
+			name:     "storage error with active lease keeps ErrUnavailable",
+			delivery: "inline",
+			mutate: func(_ *testing.T, _ table.Run) (client.AttachmentAccessResult, error) {
+				return client.AttachmentAccessResult{}, agent.ErrUnavailable
+			},
+			wantErr: agent.ErrUnavailable,
+		},
+		{
+			name:     "canceled during url presign",
+			delivery: "url",
+			mutate: func(t *testing.T, row table.Run) (client.AttachmentAccessResult, error) {
+				if err := store.DB().Model(&table.Run{}).Where("id = ?", row.ID).Updates(map[string]any{
+					"status":      execpkg.Canceled,
+					"epoch":       row.Epoch + 1,
+					"worker_id":   "",
+					"lease_until": nil,
+				}).Error; err != nil {
+					t.Fatal(err)
+				}
+				return client.AttachmentAccessResult{
+					Delivery:  "url",
+					URL:       "https://s3.example.test/photo.png?X-Amz-Signature=abc",
+					ExpiresAt: time.Now().Add(40 * time.Second),
+				}, nil
+			},
+			wantErr: durable.ErrLeaseLost,
+		},
+		{
+			name:     "url expires too soon on recheck",
+			delivery: "url",
+			mutate: func(_ *testing.T, _ table.Run) (client.AttachmentAccessResult, error) {
+				return client.AttachmentAccessResult{
+					Delivery:  "url",
+					URL:       "https://s3.example.test/photo.png?X-Amz-Signature=abc",
+					ExpiresAt: time.Now().Add(5 * time.Second),
+				}, nil
+			},
+			wantErr: agent.ErrUnavailable,
+		},
+		{
+			name:     "url exceeds lease on recheck",
+			delivery: "url",
+			mutate: func(_ *testing.T, row table.Run) (client.AttachmentAccessResult, error) {
+				return client.AttachmentAccessResult{
+					Delivery:  "url",
+					URL:       "https://s3.example.test/photo.png?X-Amz-Signature=abc",
+					ExpiresAt: row.LeaseUntil.Add(15 * time.Second),
+				}, nil
+			},
+			wantErr: agent.ErrUnavailable,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := createRunning(t)
+			remote := &accessAttachmentStore{
+				access: func(_ context.Context, _ client.Identity, _ client.AttachmentAccessRequest) (client.AttachmentAccessResult, error) {
+					return tc.mutate(t, row)
+				},
+			}
+			svc := NewService(store, remote).WithAttachments(appconfig.AttachmentsConfig{
+				ArtifactDirectEnabled: true,
+			})
+			result, _, err := svc.AccessAttachment(
+				t.Context(),
+				row.ID,
+				row.WorkerID,
+				row.Epoch,
+				uri,
+				"auto",
+			)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("AccessAttachment err = %v, want %v", err, tc.wantErr)
+			}
+			if result.Delivery != "" || result.URL != "" || result.Data != nil {
+				t.Fatalf("revoked/expired access leaked result: %+v", result)
+			}
+		})
 	}
 }

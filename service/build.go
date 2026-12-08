@@ -212,8 +212,10 @@ func SetupHTTP(engine *core.Engine, cfg *conf.Config) error {
 	)
 	switch cfg.RunMode {
 	case conf.RunModeDebug, conf.RunModeTest:
+		// Attachment access can return a bearer URL or private file bytes.
+		suffixFilters := append(slices.Clone(cfg.HTTPServer.Trace.SuffixFilters), "/attachments/access")
 		engine.Use(
-			middleware.Debug(cfg.HTTPServer.Trace.PrefixFilters, cfg.HTTPServer.Trace.SuffixFilters),
+			middleware.Debug(cfg.HTTPServer.Trace.PrefixFilters, suffixFilters),
 		)
 	}
 	if cfg.HTTPServer.AdminListen == "" {

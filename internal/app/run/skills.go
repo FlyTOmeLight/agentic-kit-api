@@ -1,6 +1,8 @@
 package run
 
 import (
+	"net/http"
+
 	serrors "github.com/FlyTOmeLight/server-go/errors"
 	core "github.com/FlyTOmeLight/server-go/pkg"
 	"github.com/FlyTOmeLight/server-go/pkg/binder"
@@ -9,9 +11,21 @@ import (
 	sdk "github.com/FlyTOmeLight/agentic-kit-api/sdk/go/agenticv1"
 )
 
-func (h *Controller) RegisterWorkerRoutes(router core.Router) {
+func (h *Controller) RegisterWorkerRoutes(router core.Router, attachmentAccess bool, auth ...core.HandlerFunc) {
 	group := router.Group("/internal/v1/worker")
-	group.POST("/runs/:id/skills/read", h.readSkillFile)
+	worker := group.Group("", auth...)
+	worker.POST("/runs/:id/skills/read", h.readSkillFile)
+	attachments := group.Group("", func(c *core.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Next()
+	})
+	if attachmentAccess {
+		attachments.Group("", auth...).POST("/runs/:id/attachments/access", h.accessAttachment)
+	} else {
+		attachments.POST("/runs/:id/attachments/access", func(c *core.Context) {
+			c.AbortWithStatus(http.StatusNotFound)
+		})
+	}
 }
 
 // readSkillFile 按有效任务租约读取当前 Run 冻结清单中的 Skill 文件正文。

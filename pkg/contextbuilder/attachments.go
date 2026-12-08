@@ -12,13 +12,29 @@ import (
 )
 
 const (
-	MaxFileIndexEntries = 50
-	maxFileIndexBytes   = 4 << 10
+	MaxFileIndexEntries    = 50
+	maxFileIndexBytes      = 4 << 10
+	MaxDirectArtifactBytes = 20 << 20
+	MaxDirectPDFBytes      = 20 << 20
 )
 
 // IsDirectMediaAttachment selects URLs that can be sent as model media parts.
 func IsDirectMediaAttachment(a Attachment, modalities []string) bool {
-	if a.Kind != "image" && a.Kind != "video" {
+	return IsDirectMediaAttachmentWithOptions(a, modalities, false)
+}
+
+// IsDirectMediaAttachmentWithOptions also accepts authorized immutable Artifact references when enabled.
+func IsDirectMediaAttachmentWithOptions(a Attachment, modalities []string, allowArtifact bool) bool {
+	switch a.Kind {
+	case "image", "video":
+		if a.SizeBytes < 0 || a.SizeBytes > 50<<20 {
+			return false
+		}
+	case "document":
+		if a.MediaType != "application/pdf" || a.SizeBytes < 0 || a.SizeBytes > MaxDirectPDFBytes {
+			return false
+		}
+	default:
 		return false
 	}
 	if len(modalities) == 0 {
@@ -28,8 +44,12 @@ func IsDirectMediaAttachment(a Attachment, modalities []string) bool {
 	} else if !slices.Contains(modalities, a.Kind) {
 		return false
 	}
+	if strings.HasPrefix(a.URI, "artifact://") {
+		return allowArtifact && a.URI == a.ArtifactURI && a.ID != "" &&
+			a.SizeBytes > 0 && a.SizeBytes <= MaxDirectArtifactBytes
+	}
 	u, err := url.Parse(a.URI)
-	return err == nil && strings.HasPrefix(a.URI, "https://") && u.User == nil &&
+	return err == nil && strings.HasPrefix(a.URI, "https://") && !mediaurl.HasAttachmentCredentials(u) &&
 		!strings.Contains(a.URI, "#") && mediaurl.IsPublicHTTPS(u)
 }
 
@@ -45,9 +65,13 @@ func FormatAttachmentsMetadata(attachments []Attachment) string {
 		if a.SizeBytes > 0 {
 			fmt.Fprintf(&b, ", %d bytes", a.SizeBytes)
 		}
-		fmt.Fprintf(&b, ") %s", strconv.Quote(a.URI))
-		if a.ArtifactURI != "" && a.ArtifactURI != a.URI {
-			fmt.Fprintf(&b, " artifact=%s", strconv.Quote(a.ArtifactURI))
+		uri := mediaurl.RedactAttachmentCredentials(a.URI)
+		fmt.Fprintf(&b, ") %s", strconv.Quote(uri))
+		if artifactURI := mediaurl.RedactAttachmentCredentials(
+			a.ArtifactURI,
+		); artifactURI != "" &&
+			artifactURI != uri {
+			fmt.Fprintf(&b, " artifact=%s", strconv.Quote(artifactURI))
 		}
 		b.WriteByte('\n')
 	}
@@ -60,12 +84,13 @@ func AttachmentSummaryText(attachments []Attachment) string {
 	return FormatAttachmentsMetadata(attachments)
 }
 
-func projectAttachments(messages []Message, directFirst bool, modalities []string) {
+func projectAttachments(messages []Message, directFirst bool, modalities []string, allowArtifact bool) {
 	for i := range messages {
 		m := &messages[i]
 		var direct, metadata []Attachment
 		for _, a := range m.Attachments {
-			if directFirst && i == 0 && m.Role == RoleUser && IsDirectMediaAttachment(a, modalities) {
+			if directFirst && i == 0 && m.Role == RoleUser &&
+				IsDirectMediaAttachmentWithOptions(a, modalities, allowArtifact) {
 				direct = append(direct, a)
 			} else {
 				metadata = append(metadata, a)
@@ -105,6 +130,9 @@ func renderFileIndex(frozen, live []FileIndexEntry) string {
 	var b strings.Builder
 	for _, group := range [][]FileIndexEntry{live, frozen} {
 		for _, entry := range group {
+			if entry.Source == "attachment" {
+				entry.URI = mediaurl.RedactAttachmentCredentials(entry.URI)
+			}
 			k := key{source: entry.Source, uri: entry.URI}
 			if k.uri == "" || seen[k] {
 				continue

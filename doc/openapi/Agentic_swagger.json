@@ -1112,6 +1112,136 @@
                 }
             }
         },
+        "/internal/v1/worker/runs/{id}/attachments/access": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "按 Content-Type 区分两种 200 响应：delivery=url 返回 application/json（agenticv1.RunAttachmentAccess）；delivery=inline 返回 application/octet-stream 原始字节并附带 X-Attachment-* 与 Content-Length 响应头。通用客户端须先检查 Content-Type，不可无条件按 JSON 解码。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "Run"
+                ],
+                "summary": "访问冻结的 Artifact 附件",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Run ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "JSON 请求",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.AccessRunAttachmentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "delivery=url 时返回 JSON；delivery=inline 时返回 application/octet-stream 原始字节与 X-Attachment-* 头",
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.RunAttachmentAccess"
+                        },
+                        "headers": {
+                            "Cache-Control": {
+                                "type": "string",
+                                "description": "no-store"
+                            },
+                            "Content-Length": {
+                                "type": "integer",
+                                "description": "内联响应字节数"
+                            },
+                            "X-Attachment-Delivery": {
+                                "type": "string",
+                                "description": "inline"
+                            },
+                            "X-Attachment-Media-Type": {
+                                "type": "string",
+                                "description": "原始媒体类型"
+                            },
+                            "X-Attachment-Name": {
+                                "type": "string",
+                                "description": "路径转义后的文件名"
+                            },
+                            "X-Attachment-Size-Bytes": {
+                                "type": "integer",
+                                "description": "文件字节数"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "参数或附件格式无效",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "服务身份校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "服务白名单或 Run 门控未启用",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "接口关闭或附件不在冻结清单中",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "租约失效",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Artifact 或对象存储暂不可用",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                },
+                "x-response-content-types": {
+                    "200": {
+                        "application/json": {
+                            "delivery": "url",
+                            "schema": "#/definitions/agenticv1.RunAttachmentAccess"
+                        },
+                        "application/octet-stream": {
+                            "delivery": "inline",
+                            "headers": [
+                                "X-Attachment-Delivery",
+                                "X-Attachment-Media-Type",
+                                "X-Attachment-Name",
+                                "X-Attachment-Size-Bytes",
+                                "Content-Length"
+                            ],
+                            "schema": {
+                                "type": "file"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/worker/runs/{id}/skills/read": {
             "post": {
                 "security": [
@@ -4026,6 +4156,7 @@
                     "type": "integer"
                 },
                 "inputModalities": {
+                    "description": "An empty list accepts text and image. Native PDF input requires document.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -4117,6 +4248,35 @@
                 },
                 "url": {
                     "type": "string"
+                }
+            }
+        },
+        "agenticv1.AccessRunAttachmentRequest": {
+            "type": "object",
+            "required": [
+                "artifactURI",
+                "epoch",
+                "workerID"
+            ],
+            "properties": {
+                "artifactURI": {
+                    "type": "string",
+                    "maxLength": 2048
+                },
+                "epoch": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "auto",
+                        "inline"
+                    ]
+                },
+                "workerID": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -4321,6 +4481,10 @@
                     "items": {
                         "$ref": "#/definitions/execution.Attachment"
                     }
+                },
+                "directArtifactAttachments": {
+                    "description": "DirectArtifactAttachments is assigned by the API at submission.",
+                    "type": "boolean"
                 },
                 "filesystem": {
                     "$ref": "#/definitions/execution.FilesystemBinding"
@@ -4670,6 +4834,29 @@
                     "type": "string"
                 },
                 "waitingStep": {
+                    "type": "string"
+                }
+            }
+        },
+        "agenticv1.RunAttachmentAccess": {
+            "type": "object",
+            "properties": {
+                "delivery": {
+                    "type": "string"
+                },
+                "expiresAt": {
+                    "type": "string"
+                },
+                "mediaType": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "sizeBytes": {
+                    "type": "integer"
+                },
+                "url": {
                     "type": "string"
                 }
             }

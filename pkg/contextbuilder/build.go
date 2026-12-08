@@ -67,7 +67,7 @@ func Build(in BuildInput) (BuildResult, error) {
 		return BuildResult{}, err
 	}
 	currentTurn := previewToolMessages(appendMessages(nil, originalTurn), in.Budget.MaxToolResultBytes)
-	projectAttachments(currentTurn, true, in.DirectModalities)
+	projectAttachments(currentTurn, true, in.DirectModalities, in.DirectArtifactAttachments)
 
 	memory := append([]ContextBlock(nil), materials.Memory...)
 	sort.SliceStable(memory, func(i, j int) bool {
@@ -96,7 +96,7 @@ func Build(in BuildInput) (BuildResult, error) {
 			append([]Message(nil), history[i].Messages...),
 			in.Budget.MaxToolResultBytes,
 		)
-		projectAttachments(history[i].Messages, false, nil)
+		projectAttachments(history[i].Messages, false, nil, false)
 		historyMeasures[i] = measureMessages(in.Counter, history[i].Messages)
 		total.add(historyMeasures[i])
 	}

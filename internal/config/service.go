@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/browserproxy"
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/mediaurl"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 )
@@ -29,6 +30,7 @@ type Service struct {
 	Sandbox       SandboxConfig
 	Browser       BrowserConfig
 	Worker        WorkerConfig
+	Attachments   AttachmentsConfig
 	Ops           OpsConfig
 	Callback      CallbackConfig
 	Artifact      Artifact
@@ -75,6 +77,86 @@ type CallbackConfig struct {
 // (such as on-demand read of frozen skill files). Empty disables those routes.
 type WorkerConfig struct {
 	AllowedServices []string
+}
+
+type AttachmentsConfig struct {
+	ArtifactDirectEnabled  bool
+	PresignedPublicOrigins []string
+	PresignTTLSeconds      int
+
+	// Decode environment placeholders as strings so unused settings cannot
+	// make the framework fail to load the disabled feature.
+	ArtifactDirectEnabledEnv string
+
+	PresignedPublicOriginsEnv string
+	PresignTTLSecondsEnv      string
+}
+
+// ResolveAttachments applies environment overrides and validates attachment access settings.
+func (cfg Service) ResolveAttachments() (AttachmentsConfig, error) {
+	attachments := cfg.Attachments
+	if attachments.ArtifactDirectEnabledEnv != "" {
+		enabled, err := strconv.ParseBool(attachments.ArtifactDirectEnabledEnv)
+		if err != nil && attachments.ArtifactDirectEnabled {
+			return AttachmentsConfig{}, errors.New("Attachments.ArtifactDirectEnabled must be a boolean")
+		}
+		attachments.ArtifactDirectEnabled = enabled
+	}
+	if attachments.ArtifactDirectEnabled {
+		if len(cfg.Worker.AllowedServices) == 0 {
+			return AttachmentsConfig{}, errors.New(
+				"Attachments.ArtifactDirectEnabled requires Worker.AllowedServices",
+			)
+		}
+		if attachments.PresignTTLSecondsEnv != "" {
+			ttl, err := strconv.Atoi(attachments.PresignTTLSecondsEnv)
+			if err != nil {
+				return AttachmentsConfig{}, errors.New(
+					"Attachments.PresignTTLSeconds must be an integer",
+				)
+			}
+			attachments.PresignTTLSeconds = ttl
+		}
+		if attachments.PresignedPublicOriginsEnv != "" {
+			attachments.PresignedPublicOrigins = strings.Split(attachments.PresignedPublicOriginsEnv, ",")
+		}
+	}
+	if ttl := attachments.PresignTTLSeconds; ttl != 0 && (ttl < 30 || ttl > 300) {
+		return AttachmentsConfig{}, errors.New(
+			"Attachments.PresignTTLSeconds must be zero or between 30 and 300",
+		)
+	}
+	origins := make(map[string]bool, len(attachments.PresignedPublicOrigins))
+	for _, origin := range attachments.PresignedPublicOrigins {
+		u, err := url.Parse(origin)
+		if err != nil || origin != "https://"+u.Host || u.User != nil || !mediaurl.IsPublicHTTPS(u) ||
+			strings.HasSuffix(u.Host, ":") {
+			return AttachmentsConfig{}, errors.New(
+				"Attachments.PresignedPublicOrigins requires public HTTPS origins without path, query or fragment",
+			)
+		}
+		if port := u.Port(); port != "" {
+			number, err := strconv.Atoi(port)
+			if err != nil || number < 1 || number > 65535 {
+				return AttachmentsConfig{}, errors.New(
+					"Attachments.PresignedPublicOrigins contains an invalid port",
+				)
+			}
+		}
+		key := AttachmentPublicOrigin(u)
+		if origins[key] {
+			return AttachmentsConfig{}, errors.New(
+				"Attachments.PresignedPublicOrigins contains a duplicate origin",
+			)
+		}
+		origins[key] = true
+	}
+	return attachments, nil
+}
+
+// AttachmentPublicOrigin is the canonical origin used for the presign allowlist.
+func AttachmentPublicOrigin(u *url.URL) string {
+	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443")
 }
 
 // OpsConfig enables read-only cross-tenant inspection for dedicated services.
@@ -156,6 +238,9 @@ func validateAgentArtifact(cfg ArtifactConfig) error {
 
 // ValidateAPI checks the standalone HTTP and notification settings.
 func (cfg Service) ValidateAPI() error {
+	if _, err := cfg.ResolveAttachments(); err != nil {
+		return err
+	}
 	if err := cfg.Telemetry.Validate(); err != nil {
 		return err
 	}

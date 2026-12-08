@@ -21,6 +21,70 @@ var nonPublicPrefixes = [...]netip.Prefix{
 	netip.MustParsePrefix("2002::/16"),
 }
 
+// HasAttachmentCredentials rejects credentials and ambiguous queries in submitted HTTP(S) attachment references.
+func HasAttachmentCredentials(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	if u.User != nil {
+		return true
+	}
+	values, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return true
+	}
+	var sasKeys map[string]struct{}
+	for key := range values {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if strings.HasPrefix(key, "x-amz-") || strings.HasPrefix(key, "x-goog-") ||
+			strings.HasPrefix(key, "x-oss-") || strings.HasPrefix(key, "q-sign-") ||
+			strings.HasSuffix(key, "_token") || strings.HasSuffix(key, "-token") ||
+			strings.HasSuffix(key, "_secret") || strings.HasSuffix(key, "-secret") ||
+			strings.HasSuffix(key, "_signature") || strings.HasSuffix(key, "-signature") {
+			return true
+		}
+		switch key {
+		case "googleaccessid", "awsaccesskeyid", "ossaccesskeyid", "accesskeyid",
+			"q-ak", "q-key-time", "q-header-list", "q-url-param-list",
+			"signature", "sig", "token", "auth", "authorization", "bearer", "jwt",
+			"credential", "credentials", "api_key", "apikey", "api-key",
+			"access_key", "access-key", "secret_key", "secret-key",
+			"key", "secret", "password", "passwd", "pwd", "sas":
+			return true
+		case "sv", "se", "sp", "sr", "st":
+			if sasKeys == nil {
+				sasKeys = make(map[string]struct{}, 2)
+			}
+			sasKeys[key] = struct{}{}
+			if len(sasKeys) > 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RedactAttachmentCredentials removes credentials from existing attachment metadata.
+// A credential-bearing query is removed as a whole because values can be related.
+func RedactAttachmentCredentials(raw string) string {
+	scheme, _, _ := strings.Cut(strings.TrimSpace(raw), ":")
+	switch strings.ToLower(scheme) {
+	case "http", "https":
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || u.Hostname() == "" {
+			return ""
+		}
+		if HasAttachmentCredentials(u) {
+			u.User = nil
+			u.RawQuery = ""
+			u.ForceQuery = false
+			u.Fragment = ""
+			return u.String()
+		}
+	}
+	return raw
+}
+
 // IsPublicHTTPS checks the scheme and host of a parsed media URL without resolving DNS.
 func IsPublicHTTPS(u *url.URL) bool {
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")

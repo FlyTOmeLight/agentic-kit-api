@@ -54,12 +54,18 @@ type Service interface {
 
 type service struct {
 	db             *gorm.DB
-	artifact       client.ArtifactStore
+	artifact       artifactVersions
 	browserEnabled bool
 	collections    sync.Map // agentID → artifact collection ID
 }
 
-func NewService(db *gorm.DB, artifact client.ArtifactStore, browserEnabled ...bool) Service {
+type artifactVersions interface {
+	EnsureCollection(context.Context, client.Identity, string) (string, error)
+	PublishVersion(context.Context, client.Identity, string, string, []byte) (client.VersionRef, error)
+	GetPayload(context.Context, client.Identity, string, string) ([]byte, error)
+}
+
+func NewService(db *gorm.DB, artifact artifactVersions, browserEnabled ...bool) Service {
 	return &service{db: db, artifact: artifact, browserEnabled: len(browserEnabled) > 0 && browserEnabled[0]}
 }
 
