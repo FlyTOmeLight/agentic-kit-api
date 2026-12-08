@@ -4,10 +4,28 @@ image:
   pullPolicy: IfNotPresent
 existingSecret: ""
 replicas: 1
-# Optional overrides of envFrom. Use an admin listener to keep metrics off the API Service.
+# Optional overrides of envFrom. Use an admin listener (e.g. ":9090") to keep metrics off the external API Service.
 metrics:
   enabled: null
   adminListen: ""
+  service:
+    enabled: false
+    port: 9090
+    # Optional dedicated admin targetPort override (1..65535, not 8080) when ADMIN_LISTEN_ADDR is set via existingSecret.
+    targetPort: null
+    annotations: {}
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    additionalLabels: {}
+    relabelings: []
+    metricRelabelings: []
+  prometheusRule:
+    enabled: false
+    # Defaults to "^<release>-api-metrics$" to match this chart's metrics ServiceMonitor job.
+    apiJobRegex: ""
+    additionalLabels: {}
 telemetry:
   enabled: null
   serviceName: ""

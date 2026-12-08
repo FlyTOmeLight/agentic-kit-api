@@ -68,7 +68,40 @@ AllowedModels = ["gpt-4o", "gpt-4o-mini", "claude-sonnet-4"]
 
 ### 加载 Prometheus 告警
 - **原生 Prometheus**：将 [prometheus-alerts.yaml](prometheus-alerts.yaml) 挂载到规则目录并在 `prometheus.yml` 的 `rule_files` 中引用，执行 `promtool check rules prometheus-alerts.yaml` 校验（若 API 的 Prometheus `job` 名称不以 `agentic-kit-api` 开头，同步调整 `AgenticQueueMetricsMissing` 中的 `up{job=~"agentic-kit-api.*"}` 选择器）。
-- **kube-prometheus-stack**：创建 `PrometheusRule` 资源，将 `prometheus-alerts.yaml` 中的 `groups` 列表复制到 `spec.groups` 下。
+- **kube-prometheus-stack（Helm 一键启用）**：两套 Helm Chart 已内置默认关闭的内部 metrics `Service`、`ServiceMonitor` 与 API 侧 `PrometheusRule`（13 条规则与 `prometheus-alerts.yaml` 同步，并自动将 `AgenticQueueMetricsMissing` 绑定到 `^<release>-api-metrics$`）：
+
+```yaml
+# agentic-kit-api values 片段（推荐独立管理端口，避免对外 API Service 暴露 /metrics）
+metrics:
+  enabled: true
+  adminListen: ":9090"
+  service:
+    enabled: true
+    port: 9090
+  serviceMonitor:
+    enabled: true
+    additionalLabels: {} # 按集群 Prometheus Operator selector 补充，例如 release: kube-prometheus-stack
+  prometheusRule:
+    enabled: true
+    additionalLabels: {}
+```
+
+```yaml
+# agentic-kit-worker values 片段
+metrics:
+  enabled: true
+  adminListen: ":9091"
+  service:
+    enabled: true
+    port: 9091
+  serviceMonitor:
+    enabled: true
+    additionalLabels: {}
+```
+
+> **安全与迁移提示**：
+> - 启用 `metrics.service` 或 `metrics.serviceMonitor` 时，`metrics.adminListen` 禁止绑定回环地址（`127.0.0.0/8`、`localhost`、`::1` 及各类 IPv4 映射回环等价写法）或非法/前导零端口（Helm 渲染期自动拦截）；API 侧当 Helm 显式设置 `metrics.enabled=true` 时，强制要求配置独立的 `metrics.adminListen`（如 `":9090"`），避免 `/metrics` 经对外 API Service（8080）暴露。
+> - 若既有部署已通过 `existingSecret` 或自定义 `config.toml` 同时托管 `METRICS_ENABLE` 与独立管理口 `ADMIN_LISTEN_ADDR`，且 Helm `metrics.enabled` 与 `metrics.adminListen` 均留空（`null`/`""`），开启 `ServiceMonitor` 时可单独设置非 `8080` 的数值 `metrics.service.targetPort`（例如 `9090` / `9091`），避免流量路由到主端口返回 404。
 
 ---
 
@@ -81,3 +114,20 @@ AllowedModels = ["gpt-4o", "gpt-4o-mini", "claude-sonnet-4"]
 | `AgenticBlockedRunsPresent` 或 `agentic_queue_depth{state="blocked"} > 0` | `GET /internal/v1/ops/blocked-runs` | 核对上游模型账单与日志，确认消费情况后按需人工 `Unblock` 或取消 |
 | `AgenticLayerFSSaveFailures` 或沙箱归档异常 | `GET /internal/v1/ops/save-blocked-sandboxes` | 排查 Saver/Verifier Pod 与 JuiceFS/PVC 存储问题后重试或人工释放 |
 | 例行巡检或 Memory 写入/归档延迟 | 跨租户：`GET /internal/v1/ops/memory-operations?status=Pending`；查被拒记录：`GET /internal/v1/ops/memory-operations?status=Pending,Rejected&tenantID=<tenant_id>` | 排查 `artifact-go` 归档恢复或权限撤回导致的滞留回执（`Rejected` 查询按接口契约须指定 `tenantID`；当前无独立 DB Gauge，建议纳入周期巡检任务） |
+
+---
+
+## 5. 生产上线前真实环境联调验收清单
+
+上线前建议在预发/测试 K8s 集群按以下 4 步完成一次真实外部依赖验收（覆盖本地单机 mock 无法替代的真实链路）：
+
+1. **指标隔离与抓取验证**：
+   - 验证外部 API Service 返回 `404`（不暴露 `/metrics`），内部 `*-api-metrics:9090/metrics` 与 `*-worker-metrics:9091/metrics` 返回 `200`；
+   - 在 Prometheus Targets 确认 `ServiceMonitor` 状态 `UP`，并检查 `agentic_queue_metrics_last_success_timestamp_seconds > 0` 与 `agentic_worker_model_tokens_total{model="other"}` 初始 `0` 序列已入库。
+2. **P3-13 真实对象存储 + 多模态模型联调**：
+   - 分别提交携带私有 `artifact://` 图片（验证短生命周期 STS 预签名 URL 直传）与原生 `application/pdf`（验证 `--internal-validate-pdf` 子进程校验与带外注入）的 Run；
+   - 运行完成后核查 PostgreSQL `durable_run` / `agent_message`、SSE 事件与 Worker 日志，确认零 `X-Amz-Signature` / `data:application/pdf;base64,` 凭据或正文残留。
+3. **P3-14 Grafana 看板与缓存命中率验收**：
+   - 导入 [grafana-dashboard.json](grafana-dashboard.json)，选择对应 `API Job` / `Worker Job`，确认 4 行面板均有数据、Token 吞吐率与 `durable_usage` 趋势吻合、无流量模型不产生 `0%` 假缓存命中率。
+4. **告警与 P2-11 巡检闭环演练**：
+   - 构造一次可控模型断流或错误触发 `Blocked` Run，确认 `agentic_queue_depth{state="blocked"} == 1`、`AgenticBlockedRunsPresent` 进入 Pending/Firing，并验证可通过 `GET /internal/v1/ops/blocked-runs` 检出后完成人工 `Unblock` 或取消。
