@@ -37,3 +37,4 @@ COMMIT;
 - `METRICS_ENABLE=true` 开启 `/metrics`。配置 `ADMIN_LISTEN_ADDR` 后，指标只在独立管理口提供。Helm 对应 `metrics.enabled` 和 `metrics.adminListen`，管理口未加入对外的 API Service。使用 sandbox 自定义配置 Secret 时，同步加入发行版 TOML 的新环境变量绑定。
 - `METRICS_ENABLE=true` 时，API 立即采集队列，随后每 15 秒采集一次，每次查询最多 3 秒。每次抓取读取一份完整快照。采集失败保留上一批 Gauge，用 `agentic_queue_metrics_last_success_timestamp_seconds` 判断数据是否新鲜，并用 `agentic_queue_metrics_scrape_errors_total` 观察查询失败。多个 API 副本连接同一数据库时，队列深度和 Outbox 积压、滞后 Gauge 表达同一份数据库全局状态。看板可按数据库或集群分组，从采集时间新鲜的副本中取 `max`，避免 `sum()` 重复计算。
 - LayerFS 成功耗时由 PostgreSQL 从 `stopped_at` 算到保存确认。保存与重试在外层事务提交后计数。`agentic_layerfs_save_total{result="failed_attempt"}` 统计各 API 进程观察到的失败 Pod 尝试。每个进程用有界缓存对重复观察到的同一 Pod 去重，多个副本看到同一个失败 Pod 时会各自计数，缓存淘汰或进程重启也可能再次计数。跨副本求和得到的是观察次数。
+- Worker 侧另暴露按模型维度的 Token 吞吐量指标 `agentic_worker_model_tokens_total{model,kind,token_type}`（防高基数策略见 Worker `[Metrics]` 配置）。完整的全量指标口径、开箱即用的 Grafana 看板 JSON 与 Prometheus 告警规则模板见 [可观测性模板说明](observability/README.md)。

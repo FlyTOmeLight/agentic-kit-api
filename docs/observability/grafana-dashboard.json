@@ -1,0 +1,815 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Agentic Kit API + Worker 运行观测看板：覆盖 P2-9 零消费重试、P2-10 队列/Outbox/LayerFS/Worker 指标、P2-11 滞留巡检联动与 P3-14 按模型 Token 吞吐量。",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "title": "概览与异常滞留巡检（P2-10 / P2-11）",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "id": 101,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum(max by (cluster, namespace, job) (agentic_queue_depth{job=~\"$api_job\", state=\"blocked\"} and ignoring(state) (time() - agentic_queue_metrics_last_success_timestamp_seconds{job=~\"$api_job\"} < 120)))",
+          "instant": true,
+          "legendFormat": "blocked",
+          "refId": "A"
+        }
+      ],
+      "title": "Blocked Runs（需人工审计）",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "red", "value": 5 }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "id": 102,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum(max by (cluster, namespace, job) (agentic_queue_depth{job=~\"$api_job\", state=\"expired_lease\"} and ignoring(state) (time() - agentic_queue_metrics_last_success_timestamp_seconds{job=~\"$api_job\"} < 120)))",
+          "instant": true,
+          "legendFormat": "expired_lease",
+          "refId": "A"
+        }
+      ],
+      "title": "Expired Lease Runs",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 60 },
+              { "color": "red", "value": 120 }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "id": 103,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max(time() - max by (cluster, namespace, job) (agentic_queue_metrics_last_success_timestamp_seconds{job=~\"$api_job\"}))",
+          "instant": true,
+          "legendFormat": "age",
+          "refId": "A"
+        }
+      ],
+      "title": "队列快照新鲜度（滞后）",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 10 },
+              { "color": "red", "value": 30 }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "id": 104,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "max(max by (cluster, namespace, job) (agentic_outbox_oldest_pending_age_seconds{job=~\"$api_job\"} and (time() - agentic_queue_metrics_last_success_timestamp_seconds{job=~\"$api_job\"} < 120)))",
+          "instant": true,
+          "legendFormat": "outbox_age",
+          "refId": "A"
+        }
+      ],
+      "title": "Outbox 最旧事件滞后",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "blue", "value": null }]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "id": 105,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum(agentic_worker_active_runs{job=~\"$worker_job\"})",
+          "instant": true,
+          "legendFormat": "active_runs",
+          "refId": "A"
+        }
+      ],
+      "title": "Worker 活跃执行并发",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "red", "value": 5 }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "id": 106,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum(increase(agentic_layerfs_save_total{job=~\"$api_job\", result=\"failed_attempt\"}[15m]))",
+          "instant": true,
+          "legendFormat": "failed_attempt",
+          "refId": "A"
+        }
+      ],
+      "title": "LayerFS 失败尝试（15m）",
+      "type": "stat"
+    },
+    {
+      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 5 },
+      "id": 107,
+      "options": {
+        "code": { "language": "plaintext", "showLineNumbers": false, "showMiniMap": false },
+        "content": "### P2-11 异常滞留态只读巡检入口\n- **Blocked Runs**（`agentic_queue_depth{state=\"blocked\"} > 0`）：调用 `GET /internal/v1/ops/blocked-runs` 获取脱敏滞留列表，核实上游模型消耗后再人工 `Unblock`。\n- **SaveBlocked 沙箱**（`agentic_layerfs_save_total{result=\"failed_attempt\"}` 升高）：调用 `GET /internal/v1/ops/save-blocked-sandboxes` 定位保存失败沙箱并排查 Saver/Verifier。\n- **滞留 Memory 回执**（例行巡检）：跨租户巡检调用 `GET /internal/v1/ops/memory-operations?status=Pending`；排查被拒回执须带租户参数 `GET /internal/v1/ops/memory-operations?status=Pending,Rejected&tenantID=<tenant_id>`。\n- **聚合口径**：API 队列与 Outbox Gauge 先用 `and` / `and ignoring(state)` 在完整目标标签集上过滤新鲜副本（`< 120s`），再按 `max by (cluster, namespace, job, ...)` 去重同库多副本（自动折叠 `instance`/`pod`/`node` 等节点级标签）；当前值卡片均为 Instant 查询，所有副本失联或过期时显示 `No data` 而非陈旧绿值。",
+        "mode": "markdown"
+      },
+      "title": "异常滞留运维指引",
+      "type": "text"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
+      "id": 200,
+      "title": "模型 Token 吞吐量与缓存命中（P3-14）",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "lineInterpolation": "smooth",
+            "showPoints": "never"
+          },
+          "unit": "suffix:token/s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
+      "id": 201,
+      "options": {
+        "legend": { "calcs": ["mean", "max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (token_type) (rate(agentic_worker_model_tokens_total{job=~\"$worker_job\", model=~\"$model\"}[$__rate_interval]))",
+          "legendFormat": "{{token_type}}",
+          "refId": "A"
+        }
+      ],
+      "title": "全局 Token 吞吐量（按 token_type，无重复计数）",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "showPoints": "never"
+          },
+          "unit": "suffix:token/s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
+      "id": 202,
+      "options": {
+        "legend": { "calcs": ["mean", "max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model, token_type) (rate(agentic_worker_model_tokens_total{job=~\"$worker_job\", model=~\"$model\"}[$__rate_interval]))",
+          "legendFormat": "{{model}} / {{token_type}}",
+          "refId": "A"
+        }
+      ],
+      "title": "按模型 Token 吞吐量（model × token_type）",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "lineInterpolation": "smooth",
+            "showPoints": "never"
+          },
+          "unit": "suffix:token/s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 18 },
+      "id": 203,
+      "options": {
+        "legend": { "calcs": ["mean", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (kind, token_type) (rate(agentic_worker_model_tokens_total{job=~\"$worker_job\", model=~\"$model\"}[$__rate_interval]))",
+          "legendFormat": "{{kind}} / {{token_type}}",
+          "refId": "A"
+        }
+      ],
+      "title": "主模型 vs 摘要压缩 Token 吞吐量（kind）",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "showPoints": "never"
+          },
+          "max": 1,
+          "min": 0,
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 18 },
+      "id": 204,
+      "options": {
+        "legend": { "calcs": ["mean", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "(sum by (model) (rate(agentic_worker_model_tokens_total{job=~\"$worker_job\", model=~\"$model\", token_type=\"cached_input\"}[$__rate_interval])) or (0 * sum by (model) (rate(agentic_worker_model_tokens_total{job=~\"$worker_job\", model=~\"$model\", token_type=\"input\"}[$__rate_interval])))) / (sum by (model) (rate(agentic_worker_model_tokens_total{job=~\"$worker_job\", model=~\"$model\", token_type=~\"input|cached_input\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{model}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Prompt 缓存命中率（按 model）",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 26 },
+      "id": 205,
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "desc": true, "displayName": "Value" }]
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (model, kind, token_type) (increase(agentic_worker_model_tokens_total{job=~\"$worker_job\", model=~\"$model\"}[24h]))",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "title": "近 24h 模型累计 Token 消耗明细",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 33 },
+      "id": 300,
+      "title": "API 队列、Outbox 与 LayerFS 存储（P2-10）",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 15, "showPoints": "never" },
+          "decimals": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 34 },
+      "id": 301,
+      "options": {
+        "legend": { "calcs": ["max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (state) (max by (cluster, namespace, job, state) (agentic_queue_depth{job=~\"$api_job\"} and ignoring(state) (time() - agentic_queue_metrics_last_success_timestamp_seconds{job=~\"$api_job\"} < 120)))",
+          "legendFormat": "{{state}}",
+          "refId": "A"
+        }
+      ],
+      "title": "队列深度按状态分布（新鲜副本 max）",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 10, "showPoints": "never" },
+          "unit": "ops"
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "pending_events" },
+            "properties": [
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "unit", "value": "short" }
+            ]
+          }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 34 },
+      "id": 302,
+      "options": {
+        "legend": { "calcs": ["mean", "max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (result) (rate(agentic_outbox_publish_total{job=~\"$api_job\"}[$__rate_interval]))",
+          "legendFormat": "publish/{{result}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum(max by (cluster, namespace, job) (agentic_outbox_pending_events{job=~\"$api_job\"} and (time() - agentic_queue_metrics_last_success_timestamp_seconds{job=~\"$api_job\"} < 120)))",
+          "legendFormat": "pending_events",
+          "refId": "B"
+        }
+      ],
+      "title": "Outbox 发布速率与积压事件数",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 10, "showPoints": "never" },
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "queue_scrape_errors/s" },
+            "properties": [
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "unit", "value": "ops" }
+            ]
+          }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 42 },
+      "id": 303,
+      "options": {
+        "legend": { "calcs": ["mean", "max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(agentic_outbox_publish_duration_seconds_bucket{job=~\"$api_job\"}[$__rate_interval])))",
+          "legendFormat": "outbox P50",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agentic_outbox_publish_duration_seconds_bucket{job=~\"$api_job\"}[$__rate_interval])))",
+          "legendFormat": "outbox P95",
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(agentic_outbox_publish_duration_seconds_bucket{job=~\"$api_job\"}[$__rate_interval])))",
+          "legendFormat": "outbox P99",
+          "refId": "C"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum(rate(agentic_queue_metrics_scrape_errors_total{job=~\"$api_job\"}[$__rate_interval]))",
+          "legendFormat": "queue_scrape_errors/s",
+          "refId": "D"
+        }
+      ],
+      "title": "Outbox 发布耗时与队列采集错误率",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 10, "showPoints": "never" },
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": "^save/" },
+            "properties": [
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "unit", "value": "ops" }
+            ]
+          }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 42 },
+      "id": 304,
+      "options": {
+        "legend": { "calcs": ["mean", "max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "histogram_quantile(0.95, sum by (le, mode) (rate(agentic_layerfs_save_duration_seconds_bucket{job=~\"$api_job\", result=\"succeeded\"}[$__rate_interval])))",
+          "legendFormat": "P95 {{mode}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (mode, result) (rate(agentic_layerfs_save_total{job=~\"$api_job\"}[$__rate_interval]))",
+          "legendFormat": "save/{{mode}}/{{result}}",
+          "refId": "B"
+        }
+      ],
+      "title": "LayerFS 保存耗时（P95）与结果速率",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 50 },
+      "id": 400,
+      "title": "Worker 执行、租约与零消费重试（P2-9 / P2-10）",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 15, "showPoints": "never" },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 51 },
+      "id": 401,
+      "options": {
+        "legend": { "calcs": ["mean", "max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (outcome) (rate(agentic_worker_run_duration_seconds_count{job=~\"$worker_job\"}[$__rate_interval]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Run Epoch 结局速率（按 outcome）",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 10, "showPoints": "never" },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 51 },
+      "id": 402,
+      "options": {
+        "legend": { "calcs": ["mean", "max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "histogram_quantile(0.50, sum by (le, outcome) (rate(agentic_worker_run_duration_seconds_bucket{job=~\"$worker_job\"}[$__rate_interval])))",
+          "legendFormat": "P50 {{outcome}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(agentic_worker_run_duration_seconds_bucket{job=~\"$worker_job\"}[$__rate_interval])))",
+          "legendFormat": "P95 {{outcome}}",
+          "refId": "B"
+        }
+      ],
+      "title": "Run Epoch 执行耗时 P50 / P95（按 outcome）",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 10, "showPoints": "never" },
+          "unit": "ops"
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": "^P95 " },
+            "properties": [
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "unit", "value": "s" }
+            ]
+          }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 59 },
+      "id": 403,
+      "options": {
+        "legend": { "calcs": ["mean", "max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (kind, result) (rate(agentic_worker_claim_total{job=~\"$worker_job\", result!=\"empty\"}[$__rate_interval]))",
+          "legendFormat": "claim/{{kind}}/{{result}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (kind, result) (rate(agentic_worker_lease_renew_total{job=~\"$worker_job\"}[$__rate_interval]))",
+          "legendFormat": "renew/{{kind}}/{{result}}",
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(agentic_worker_lease_renew_duration_seconds_bucket{job=~\"$worker_job\"}[$__rate_interval])))",
+          "legendFormat": "P95 renew/{{kind}}",
+          "refId": "C"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(agentic_worker_claim_duration_seconds_bucket{job=~\"$worker_job\", result=\"claimed\"}[$__rate_interval])))",
+          "legendFormat": "P95 claim/{{kind}}",
+          "refId": "D"
+        }
+      ],
+      "title": "队列领取与租约续期速率 / P95 耗时",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 15, "showPoints": "never" },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 59 },
+      "id": 404,
+      "options": {
+        "legend": { "calcs": ["mean", "max", "lastNotNull"], "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "sum by (kind, reason, action) (rate(agentic_worker_model_retry_total{job=~\"$worker_job\"}[$__rate_interval]))",
+          "legendFormat": "{{kind}} / {{reason}} / {{action}}",
+          "refId": "A"
+        }
+      ],
+      "title": "模型零消费重试与配额拒绝速率（P2-9）",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["agentic-kit", "prometheus", "llm", "observability"],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Prometheus",
+        "multi": false,
+        "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "type": "datasource"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(agentic_queue_metrics_last_success_timestamp_seconds, job)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "API Job",
+        "multi": true,
+        "name": "api_job",
+        "options": [],
+        "query": {
+          "qryType": 1,
+          "query": "label_values(agentic_queue_metrics_last_success_timestamp_seconds, job)"
+        },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(agentic_worker_active_runs, job)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Worker Job",
+        "multi": true,
+        "name": "worker_job",
+        "options": [],
+        "query": {
+          "qryType": 1,
+          "query": "label_values(agentic_worker_active_runs, job)"
+        },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(agentic_worker_model_tokens_total{job=~\"$worker_job\"}, model)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Model",
+        "multi": true,
+        "name": "model",
+        "options": [],
+        "query": {
+          "qryType": 1,
+          "query": "label_values(agentic_worker_model_tokens_total{job=~\"$worker_job\"}, model)"
+        },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {},
+  "timezone": "",
+  "title": "Agentic Kit API & Worker Overview",
+  "uid": "agentic-kit-overview",
+  "version": 1
+}

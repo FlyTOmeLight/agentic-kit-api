@@ -1,0 +1,202 @@
+# Prometheus 告警规则模板（覆盖 agentic-kit-api + agentic-kit-worker）
+#
+# 使用方式：
+# 1. 原生 Prometheus：直接放入 prometheus.yml 的 rule_files。
+# 2. kube-prometheus-stack / Prometheus Operator：将下方 groups 节点嵌入 PrometheusRule.spec.groups。
+#
+# 聚合约定：
+# - API 侧队列与 Outbox Gauge 表示数据库全局快照：先用 and / and ignoring(state) 在完整目标标签集上匹配新鲜副本（< 120s），
+#   再按 by (cluster, namespace, job) 取 max，既隔离不同集群/命名空间/任务，又自动折叠同一部署下不同的 instance/pod/node 等节点级标签，严禁跨副本 sum()。
+# - 若部署使用自定义数据库/环境隔离标签（如 env、db），请在各规则的 by (cluster, namespace, job, ...) 中追加该标签。
+# - Worker 侧 Counter/Histogram 表示各副本自身吞吐，按 by (cluster, namespace, job, ...) 求和。
+# - 阈值与 for 持续时间为通用基线，请结合实际并发与 SLO 调整。
+
+groups:
+  - name: agentic-kit-stalled-and-queue
+    interval: 30s
+    rules:
+      - alert: AgenticQueueMetricsMissing
+        # 按 API 抓取目标的 up == 1 枚举预期部署（默认匹配 job=~"agentic-kit-api.*"，
+        # 若实际 Prometheus scrape job 名不同请按部署替换），并用 absent() 兜底全局缺失。
+        expr: |
+          (
+            count by (cluster, namespace, job) (up{job=~"agentic-kit-api.*"} == 1)
+            unless
+            count by (cluster, namespace, job) (agentic_queue_metrics_last_success_timestamp_seconds)
+          )
+          or
+          absent(agentic_queue_metrics_last_success_timestamp_seconds)
+        for: 5m
+        labels:
+          severity: critical
+          component: agentic-kit-api
+        annotations:
+          summary: "API 队列指标序列缺失（job={{ $labels.job }}）"
+          description: "连续 5 分钟未采集到 agentic_queue_metrics_last_success_timestamp_seconds（单部署 up=1 却缺少队列指标，或全局所有 API 序列均消失），队列深度与 Blocked Run 告警均处于盲区。目标失联请同时配合标准 up == 0 告警。"
+          runbook: "检查 Prometheus 抓取配置、API Pod 存活状态及 METRICS_ENABLE / ADMIN_LISTEN_ADDR 配置。"
+
+      - alert: AgenticQueueMetricsStale
+        expr: |
+          (time() - max by (cluster, namespace, job) (agentic_queue_metrics_last_success_timestamp_seconds)) > 120
+        for: 3m
+        labels:
+          severity: critical
+          component: agentic-kit-api
+        annotations:
+          summary: "API 队列指标快照采集停滞（job={{ $labels.job }}）"
+          description: "该部署下所有 API 副本最近一次成功抓取数据库队列快照已超过 120 秒（当前滞后 {{ $value | humanizeDuration }}），队列深度与 Blocked Run 告警可能失真。"
+          runbook: "检查 API 日志与 PostgreSQL 连接池健康度，核对 agentic_queue_metrics_scrape_errors_total 是否持续增长。"
+
+      - alert: AgenticBlockedRunsPresent
+        expr: |
+          max by (cluster, namespace, job) (
+            agentic_queue_depth{state="blocked"}
+            and ignoring(state)
+            (time() - agentic_queue_metrics_last_success_timestamp_seconds < 120)
+          ) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: agentic-kit-api
+        annotations:
+          summary: "blocked 队列连续 5 分钟非空（job={{ $labels.job }}，当前数量={{ $value }}）"
+          description: "存在模型消费未知（InflightModel）或不可自动恢复错误导致的 Blocked Run，blocked 队列已连续 5 分钟非空，需人工核对上游账单/日志后再决定 Unblock 或 Cancel。"
+          runbook: "调用 P2-11 只读巡检接口 GET /internal/v1/ops/blocked-runs 列出滞留 Run，核实上游模型消耗后按需执行人工 Unblock。"
+
+      - alert: AgenticExpiredLeasesStuck
+        expr: |
+          max by (cluster, namespace, job) (
+            agentic_queue_depth{state="expired_lease"}
+            and ignoring(state)
+            (time() - agentic_queue_metrics_last_success_timestamp_seconds < 120)
+          ) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: agentic-kit-api
+        annotations:
+          summary: "expired_lease 队列连续 5 分钟非空（job={{ $labels.job }}，当前数量={{ $value }}）"
+          description: "存在超时未接管的运行租约且队列已连续 5 分钟非空，可能存在 Worker 停服、并发打满或数据库抢锁异常。"
+          runbook: "检查 agentic_worker_active_runs、agentic_worker_claim_total 与 Worker Pod 存活状态，确认工作队列可正常领取。"
+
+      - alert: AgenticQueueReadyBacklogHigh
+        expr: |
+          max by (cluster, namespace, job) (
+            agentic_queue_depth{state="ready"}
+            and ignoring(state)
+            (time() - agentic_queue_metrics_last_success_timestamp_seconds < 120)
+          ) > 100
+        for: 10m
+        labels:
+          severity: warning
+          component: agentic-kit-api
+        annotations:
+          summary: "待领取 Run 队列积压过高（job={{ $labels.job }}，ready={{ $value }}）"
+          description: "ready 队列持续 10 分钟高于 100，说明 Worker 吞吐不足或上游模型/沙箱响应变慢。"
+          runbook: "检查 Worker 副本数、WORKER_CONCURRENCY、agentic_worker_run_duration_seconds 与模型限流指标，必要时扩容 Worker。"
+
+      - alert: AgenticOutboxLagHigh
+        expr: |
+          max by (cluster, namespace, job) (
+            agentic_outbox_oldest_pending_age_seconds
+            and
+            (time() - agentic_queue_metrics_last_success_timestamp_seconds < 120)
+          ) > 30
+        for: 5m
+        labels:
+          severity: warning
+          component: agentic-kit-api
+        annotations:
+          summary: "Outbox 事件中继滞后超过 30 秒（job={{ $labels.job }}，滞后={{ $value | humanizeDuration }}）"
+          description: "PostgreSQL durable_event 待发布至 Redis Stream 的最旧事件已滞后超过 30 秒，SSE 实时推送将退化或延迟。"
+          runbook: "检查 Redis 连通性与延迟，核对 agentic_outbox_publish_total{result=\"error\"} 与 API Outbox relay 日志。"
+
+      - alert: AgenticOutboxPublishErrors
+        expr: |
+          sum by (cluster, namespace, job) (rate(agentic_outbox_publish_total{result="error"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: agentic-kit-api
+        annotations:
+          summary: "Outbox 发布持续报错（job={{ $labels.job }}）"
+          description: "最近 5 分钟持续出现 Outbox 发布错误（当前 {{ $value | printf \"%.3f\" }}/s）。"
+          runbook: "检查 Redis 连接、认证与内存水位；Redis 故障期间 SSE 客户端可退化至 DB 轮询，但需尽快恢复 Redis。"
+
+  - name: agentic-kit-sandbox-storage
+    interval: 30s
+    rules:
+      - alert: AgenticLayerFSSaveFailures
+        expr: |
+          sum by (cluster, namespace, job, mode) (increase(agentic_layerfs_save_total{result="failed_attempt"}[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: agentic-kit-api
+        annotations:
+          summary: "LayerFS 工作区保存出现失败尝试（job={{ $labels.job }}，mode={{ $labels.mode }}）"
+          description: "最近 15 分钟内观察到 {{ $value | printf \"%.0f\" }} 次 LayerFS 保存失败尝试（多 API 副本可能重复观测同一失败 Pod），连续失败会导致沙箱进入 SaveBlocked。"
+          runbook: "调用 P2-11 只读巡检接口 GET /internal/v1/ops/save-blocked-sandboxes 核查是否存在 SaveBlocked 沙箱，并检查 Saver/Verifier Pod 日志与 JuiceFS/PVC 存储健康度。"
+
+  - name: agentic-kit-worker-runtime
+    interval: 30s
+    rules:
+      - alert: AgenticWorkerLeaseLostSpike
+        expr: |
+          sum by (cluster, namespace, job, kind) (rate(agentic_worker_lease_renew_total{result="lease_lost"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: agentic-kit-worker
+        annotations:
+          summary: "Worker 租约续期频繁失权（job={{ $labels.job }}，kind={{ $labels.kind }}）"
+          description: "最近 5 分钟持续发生 LeaseLost（{{ $value | printf \"%.3f\" }}/s），通常由数据库慢查询、GC/CPU 抢占或租约时长配置过短引发。"
+          runbook: "核查 agentic_worker_lease_renew_duration_seconds P95、Worker CPU/内存与 PostgreSQL 锁等待，适当调大 WORKER_LEASE。"
+
+      - alert: AgenticWorkerClaimErrors
+        expr: |
+          sum by (cluster, namespace, job, kind) (rate(agentic_worker_claim_total{result="error"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: agentic-kit-worker
+        annotations:
+          summary: "Worker 领取任务持续报错（job={{ $labels.job }}，kind={{ $labels.kind }}）"
+          description: "最近 5 分钟 Worker 领取队列任务持续失败（{{ $value | printf \"%.3f\" }}/s）。"
+          runbook: "检查 Worker 日志、PostgreSQL 连接池与表结构迁移状态。"
+
+      - alert: AgenticWorkerModelInsufficientQuota
+        expr: |
+          sum by (cluster, namespace, job, kind) (increase(agentic_worker_model_retry_total{reason="insufficient_quota"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+          component: agentic-kit-worker
+        annotations:
+          summary: "模型供应方额度耗尽（job={{ $labels.job }}，kind={{ $labels.kind }}）"
+          description: "最近 5 分钟收到 {{ $value | printf \"%.0f\" }} 次 insufficient_quota 拒绝，相关 Run 将直接 Failed 而不重试。"
+          runbook: "立即检查对应模型供应方账单与配额余额，补充额度或切换可用模型配置。"
+
+      - alert: AgenticWorkerModelRateLimitSpike
+        expr: |
+          sum by (cluster, namespace, job, kind) (rate(agentic_worker_model_retry_total{reason="http_429"}[5m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+          component: agentic-kit-worker
+        annotations:
+          summary: "模型限流（HTTP 429）退避频率偏高（job={{ $labels.job }}，kind={{ $labels.kind }}）"
+          description: "最近 10 分钟 HTTP 429 零消费退避速率持续高于 0.2/s（当前 {{ $value | printf \"%.2f\" }}/s），任务延迟将上升。"
+          runbook: "结合 Grafana 按模型 Token 吞吐量面板定位触发限流的模型，评估提升上游 RPM/TPM 配额或调低 WORKER_CONCURRENCY。"
+
+      - alert: AgenticWorkerModelLabelOverflow
+        expr: |
+          sum by (cluster, namespace, job) (increase(agentic_worker_model_tokens_total{model="other"}[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: agentic-kit-worker
+        annotations:
+          summary: "Worker 模型指标标签落入 other 兜底桶（job={{ $labels.job }}）"
+          description: "最近 15 分钟有 {{ $value | printf \"%.0f\" }} 个 token 归入 model=\"other\"，可能因模型名不在 [Metrics].AllowedModels 白名单、超出 MaxModels 上限或包含非法字符。"
+          runbook: "检查 Worker [Metrics] 配置（AllowedModels / MaxModels）与 API 提交的 ModelSpec.Name，确认是否存在异常模型名或需补充白名单。"
