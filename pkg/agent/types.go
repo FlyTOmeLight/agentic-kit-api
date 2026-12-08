@@ -66,10 +66,12 @@ type ToolSpec struct {
 }
 
 const (
-	MCPToolPrefix            = "mcp__"
-	DelegateSubAgentToolName = "delegate_subagent"
-	ReadStepResultToolName   = "read_step_result"
-	LoadSkillToolName        = "load_skill"
+	MCPToolPrefix               = "mcp__"
+	DelegateSubAgentToolName    = "delegate_subagent"
+	ReadStepResultToolName      = "read_step_result"
+	ListHistoryMessagesToolName = "list_history_messages"
+	ProposeMemoryToolName       = "propose_memory"
+	LoadSkillToolName           = "load_skill"
 )
 
 func FormatMCPToolName(serverName, toolName string) string {
@@ -128,6 +130,7 @@ func CloneBrowserPolicy(policy *BrowserPolicy) *BrowserPolicy {
 const (
 	ToolsetFilesystem         = "filesystem"
 	ToolsetBrowser            = "browser"
+	ToolsetMemory             = "memory"
 	BrowserToolPrefix         = "browser_"
 	BrowserNavigateToolName   = "browser_navigate"
 	BrowserSnapshotToolName   = "browser_snapshot"
@@ -139,6 +142,11 @@ const (
 	BrowserTabsToolName       = "browser_tabs"
 	BrowserScreenshotToolName = "browser_screenshot"
 )
+
+// RequiresFilesystem reports whether any configured toolset needs a workspace.
+func RequiresFilesystem(toolsets []string) bool {
+	return slices.Contains(toolsets, ToolsetFilesystem) || slices.Contains(toolsets, ToolsetBrowser)
+}
 
 type AgentConfig struct {
 	Browser      *BrowserPolicy  `json:"browser,omitempty"`

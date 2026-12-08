@@ -1242,6 +1242,93 @@
                 }
             }
         },
+        "/internal/v1/worker/runs/{id}/memory-proposals": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Run"
+                ],
+                "summary": "提交 Worker 记忆提议",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Run ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "JSON 请求",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.CreateWorkerMemoryProposalRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "提议回执",
+                        "schema": {
+                            "$ref": "#/definitions/memory.WorkerProposalReceipt"
+                        },
+                        "headers": {
+                            "Cache-Control": {
+                                "type": "string",
+                                "description": "no-store"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效或文档包含敏感信息",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "服务身份校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "权限不足、范围不允许或请求与冻结工具实参不匹配",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Run 不存在",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "租约失效、工具步骤无效、配额或幂等冲突",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "项目权限服务暂不可用",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/worker/runs/{id}/skills/read": {
             "post": {
                 "security": [
@@ -4467,6 +4554,44 @@
                 }
             }
         },
+        "agenticv1.CreateWorkerMemoryProposalRequest": {
+            "type": "object",
+            "required": [
+                "document",
+                "epoch",
+                "scopeKind",
+                "stepID",
+                "workerID"
+            ],
+            "properties": {
+                "baseRevision": {
+                    "type": "integer"
+                },
+                "document": {
+                    "$ref": "#/definitions/memory.Document"
+                },
+                "epoch": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "rationale": {
+                    "type": "string"
+                },
+                "scopeKind": {
+                    "type": "string"
+                },
+                "stepID": {
+                    "type": "string"
+                },
+                "targetEntryID": {
+                    "type": "string"
+                },
+                "workerID": {
+                    "type": "string",
+                    "maxLength": 128
+                }
+            }
+        },
         "agenticv1.ExecutionSpec": {
             "type": "object",
             "properties": {
@@ -5838,6 +5963,20 @@
                 },
                 "versionRef": {
                     "$ref": "#/definitions/memory.VersionRef"
+                }
+            }
+        },
+        "memory.WorkerProposalReceipt": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "scopeKind": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
                 }
             }
         },

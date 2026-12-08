@@ -152,6 +152,8 @@ EvidenceRef 引用已授权 Run/message/step/event 及必要摘要，保存时�
 
 首版只用 JSON payload，正文上限同时满足 Memory 自身限制和部署的 artifact MaxPayloadBytes；超限明确拒绝。当前 artifact 默认 payload 上限为 256 KiB，这不是模型 token 预算。首版不自动转 S3 文件，也不把完整聊天或 checkpoint 作为 Memory 版本。
 
+写入检查按字段识别私钥标记、明确格式的凭据、有效校验位及出生日期的中国身份证号和独立边界的大陆手机号。扫描范围包括主题键、摘要、条件标签、工具名、证据摘要、提议理由、评审说明，以及 JSON 正文的键名、字符串和数字。服务端填充证据摘要之后再检查完整提议，人工批准旧待审提议时也重新检查。旧待审提议包含敏感文档时，仍可填写干净的评审说明将其驳回。归档读取和 Pending 恢复继续使用结构校验。Create、Update、Restore 和公开提议的既有回执支持原键原意图重放。
+
 ## 5. 本地持久化
 
 首版增加两类记录；Run 快照复用框架现有目标模型。
@@ -248,6 +250,10 @@ Agent 版本不因本设计增加自动开启学习的开关。服务端政策�
 
 每份提议最多附 10 条证据。服务端按相同租户、项目和提议人校验 Run，ProjectShared 还要求项目受众的 Application Run。证据可引用该 Run 的输出、消息、步骤或事件，摘要由服务端提取并按 UTF-8 边界截断为最多 500 字节。
 
+启用 `memory` 的根 Run 可经 [Worker 记忆提议入口](api.md#worker-记忆提议)提交私人候选。API 在锁外核对冻结配置、范围和文档，项目 Run 的 `OwnerPrivate` 和 `ActorProject` 都保留源项目并查询 Forge 写权限。随后锁定 Run，使用 PostgreSQL 当前时间复核租约和执行期限。API 对照已冻结的 `propose_memory` 决策核验 `Started` 步骤的幂等策略、输入摘要及请求参数。Run 行锁将同一 Run 的提议串行化。事务先检查步骤对应的内部幂等键，再检查覆盖所有状态的 10 条配额，同键重放返回当前审批状态。
+
+API 从 Run 确定私人范围与归属，以该 Run 最早的用户消息为证据。没有用户消息时使用 Run 引用。项目证据随提议保存在项目分区，查询和审批继续使用当前项目权限。填充并检查证据摘要后，在同一事务提交待审提议。Worker 新建提议默认适用于所有 Agent，输出可见性为 `Private`，无有效期。合并提议继承已授权目标的 Agent 归属、输出可见性和有效期。召回投影未提供主题键时，模型可在合并请求中省略主题键，由 API 从目标条目补齐。重放复用已持久化的提议元数据。Worker 提议必须人工批准。对外提议继续保留原有权限和自动生效规则。
+
 ### 7.3 每轮模型输入与恢复
 
 worker 读取 Run 的完整冻结材料，不读取当前 Entry 或远端版本。context_builder 每次以相同冻结政策和预算结合当前模型轮次消息构建输入；Eino adapter 负责格式转换，保留现有 checkpoint 和工具步骤恢复。
@@ -286,6 +292,7 @@ API 本库与 artifact 库分别备份。跨库恢复后先核对 Pending 操作
 | GET `/v1/memories/{id}/versions` | 经Entry授权，按本地Applied内容操作分页列出生效过的版本元数据；不查询artifact列表 |
 | GET `/v1/memories/{id}/versions/{versionID}` | 先核验该Entry的成功生效回执，再按固定绑定取正文；未采用版本404，不接受任意artifact URI |
 | POST `/v1/memories/{id}/retire` | request key、expectedRevision；返回停用后的 revision |
+| POST `/internal/v1/worker/runs/{id}/memory-proposals` | Worker 白名单、活动租约、Started 步骤、私人范围与候选内容，返回精简提议回执 |
 
 维护请求键统一通过 `Idempotency-Key` 传入；服务端请求命名空间包含可信 Principal/CallerID、Owner、精确 MemoryScope，摘要包含归一后的操作类型（包括restore选择）、Entry、expectedRevision与规范内容；缺省restore与false等价，改变恢复意图为同键异参。Create的意图摘要只包含调用者明确提交并规范化的创建参数及可信身份，不包含服务器后来分配的EntryID、operationID、时间或远端版本；这些值由唯一回执固定后生成发布文档，避免同键重试因新ID而误判异参。Update/Restore/Retire包含已有目标EntryID。跨用户或应用不共享回执。MemoryOperation 的内部 ID 用作 artifact requestKey，避免把外部任意长度的键直接传给 artifact。
 

@@ -7,6 +7,7 @@ import (
 
 var (
 	ErrInvalid                 = errors.New("memory: invalid input")
+	ErrSensitiveContent        = fmt.Errorf("%w: sensitive content is not allowed in memory", ErrInvalid)
 	ErrNotFound                = errors.New("memory: entry not found")
 	ErrConflict                = errors.New("memory: revision or idempotency conflict")
 	ErrSubjectConflict         = fmt.Errorf("%w: subject already exists in scope", ErrConflict)

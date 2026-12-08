@@ -272,10 +272,11 @@ func childSpec(parent Spec, req ChildSpawnRequest, await bool) (Spec, error) {
 				PricingSnapshot: sub.PricingSnapshot,
 				Scope:           parent.Scope,
 			}
-			if slices.Contains(spec.Toolsets, agent.ToolsetBrowser) && !hasSandboxBinding(parent) {
+			if slices.Contains(spec.Toolsets, agent.ToolsetMemory) ||
+				slices.Contains(spec.Toolsets, agent.ToolsetBrowser) && !hasSandboxBinding(parent) {
 				return Spec{}, ErrInvalid
 			}
-			if len(spec.Toolsets) > 0 {
+			if agent.RequiresFilesystem(spec.Toolsets) {
 				spec.Filesystem = cloneChildFilesystem(parent.Filesystem)
 			}
 			return spec, nil
@@ -293,7 +294,9 @@ func childSpec(parent Spec, req ChildSpawnRequest, await bool) (Spec, error) {
 		return Spec{}, ErrInvalid
 	}
 	parent.Browser = agent.CloneBrowserPolicy(parent.Browser)
-	parent.Toolsets = slices.Clone(parent.Toolsets)
+	parent.Toolsets = slices.DeleteFunc(slices.Clone(parent.Toolsets), func(set string) bool {
+		return set == agent.ToolsetMemory
+	})
 	parent.Filesystem = cloneChildFilesystem(parent.Filesystem)
 	parent.Skills = execution.CloneSkills(parent.Skills)
 	parent.History = nil

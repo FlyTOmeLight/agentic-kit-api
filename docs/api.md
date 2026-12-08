@@ -58,6 +58,8 @@ config 包括 systemPrompt、model、tools、mcpServers、skills、toolsets、ma
 
 API 不访问 MCP 服务，提交期工具预算预检只计入静态工具。Worker 接入后在执行期发现 MCP 工具，将其纳入参数校验和 `durable_step` 保护，并按实际工具定义核算上下文预算。静态工具上限按启用的内置工具精确预留：`read_step_result`（1 槽）+ 启用委派时 `delegate_subagent`（1 槽）+ 启用 `skills` 时 `load_skill`（1 槽），因此静态上限为 127 / 126 / 125，静态工具与运行时装配的工具合计最多 128 个。升级说明：此前按旧上限已发布且恰好包含 128 个静态工具的历史 Agent 版本，其新 Run 会在 Worker 装配期因计入 `read_step_result` 后超出 128 上限而失败，需精简并重新发布。
 
+`toolsets` 显式包含 `memory` 时，再预留一个 `propose_memory` 槽位并拒绝该名称的自定义工具。根 Run 可在普通聊天和受信任应用执行中单独启用 `memory`，无需文件系统绑定。引用了启用 `memory` 的专职子 Agent 时，父 Run 提交返回 400。动态子 Run 会移除继承的 `memory`。历史目录 `list_history_messages` 使用运行时空余槽位，保留已有的同名自定义工具。
+
 `model.contextWindow`为可选非负整数。非零时必须同时配置正数`model.maxTokens`且小于窗口，输入预算为窗口减输出预留；`maxTokens`一旦提供就必须为正数。`model.stream` 为可选布尔值（省略时默认 `true`），随发布版本和 Run 快照冻结；设为 `false` 时 worker 直接使用非流式模型调用，兼容不支持流式或不支持 `stream_options.include_usage` 的 OpenAI 兼容网关。当前采用`cjk-weighted-v1`字符加权估算，并预留256 token协议开销，不是精确tokenizer计数。未配置窗口时冻结128 KiB输入字节上限。单条工具结果以有界首尾预览进入模型输入，完整结果仍持久保存。预算、预览上限和裁剪策略随Run冻结，发布新配置不改变已有Run。
 
 提交消息及应用执行时，对已知必需材料预检；超限返回HTTP 400、错误码`ContextBudgetExceeded`，不创建Run、消息或事件，也不占用本次幂等键。worker调用模型前再核算动态工具schema与当前工具链；超限以Failed结束Run，错误详情包含`context budget exceeded`。裁剪顺序及限制见[上下文设计](refactoring-design.md#66-上下文管线与-memory-基础版)。
@@ -77,6 +79,13 @@ artifact 出站请求统一使用 API 自身的 `Tenant.ServiceAPIKey` 作为 Be
 消息包含 sessionID、seq、runID、kind、role、content、可选 toolCalls/toolCallID 与 attachments/artifacts、createdAt。kind 包括 User、Assistant、Final、Tool、ClarificationAnswer、ReviewResult。助手工具决策保存为 Assistant，最终回复保存为 Final；澄清回答与人工确认属于工具结果，role 为 tool。通过 toolCallID 与助手 toolCalls 中的 ID 配对。失败和取消从 Run 状态及 Event 读取，不伪造成助手回复。
 
 消息与对应任务状态在同一事务提交。客户端可以用会话消息列表展示历史，用 Run SSE 展示当前任务进度；Event 不作为聊天记录。Run 接受时冻结会话历史和上下文策略。已经压缩的消息仍可通过会话消息列表读取。
+
+`context-v4` 在有历史摘要或交互固定块时提示模型按最近的用户消息理解任务意图，并继续遵循系统和策略约束。只有 `files` 或 `skills` 目录时，渲染保持原格式。
+
+Worker 可凭活动租约使用共享持久层的 `ListSessionHistory` 和 `ReadStepResult`。目录以当前 Run 首条消息为界，按 `seq` 倒序读取其之前的同会话消息。没有当前 Run 消息时，读取会话现有的可见前缀。来源 Run 必须属于同租户、项目和 owner，Fork 继承的消息也按此规则读取。
+
+- `ListSessionHistory` 的 `beforeSeq=0` 从首页开始，正数游标不含该条，负数无效。页大小默认 20，最多 30，整个 JSON 响应最多 16 KiB。工具结果各占一项，含来源 `runID`、原始 `stepID`、可解析的工具名和产物路径。对话项最多保留 2000 个 Unicode 字符及附件名称和类型。还有可输出项时，`nextBeforeSeq` 指向本页最后一项。
+- 从目录回读时，将 `runID` 和 `stepID` 分别传给 `ReadStepResultByRun`，按明确的 Run 读取持久化步骤的完整结果。跨 Run 回读要求该结果在当前 Run 的可见会话前缀内，找不到步骤或超出范围均返回 `ErrNotFound`。既有单字符串 `ReadStepResult` 仍优先按原始 ID 查当前 Run，再尝试解析 `<runID>:<stepID>`。
 
 ### 附件与文件索引
 
@@ -147,6 +156,8 @@ Create 返回 201，其余 Memory 维护操作成功返回 200。Entry 的 `revi
 
 Memory 写操作除通用的 400、401、403、404、409 外，还会返回以下稳定 503 错误码。`MemoryOperationPending` 表示操作已受理但远端归档或本地生效尚未完成，使用原键重试；`MemoryUnavailable` 表示归档或其他依赖暂不可用，修复依赖后继续原键；`MemoryOperationOutcomeUnknown` 表示本地生效提交结果不明，必须保留原幂等键、原 collection 和原版本身份，用原键继续处理，不能换键或重建集合，也不能当成确定的失败结果；`MemoryVersionUnavailable` 表示此前发布已发生但对应 artifact 版本正文不可用，可能来自源版本 410。遇到 `MemoryVersionUnavailable` 必须保留原幂等键、原 collection 和原版本身份，不能换键或重建集合并自动生效，应保留引用并交由受控修复。
 
+新建、纠正、恢复和提议写入会检查文档中的高敏凭据和个人标识，批准和驳回也会检查新写入的评审说明。命中时返回 HTTP 400 `InvalidParameter`，固定消息为 `memory content contains disallowed sensitive information`。已有归档版本仍可读取，已受理的 Pending 操作仍可恢复。已受理的 Create、Update、Restore 和公开提议可按原键及意图重放，换键会重新准入。审批和驳回仍按同一审核人和请求键返回原结果。
+
 版本历史列表按 `appliedRevision` 降序返回 `items`，每项包含 `versionRef`、`appliedRevision`、`actor`、`appliedAt` 和 `active`。`limit` 默认 50，范围 1–100；使用上一页的 `nextAfterRevision` 请求下一页，字段缺省表示没有下一页。列表另返回当前 `activeVersionRef` 和可选 `retiredAt`；停用后所有历史项的 `active` 为 false。列表只查本地已生效的 Create、Update、Restore 回执，不依赖 artifact；纯本地模式没有归档引用，列表为空。详情先验证条目归属和成功生效回执，再按固定引用读取 `document`；未采用的版本返回 404，正文缺失返回 503 `MemoryVersionUnavailable`，依赖故障返回 503 `MemoryUnavailable`。
 
 ### 记忆提议
@@ -158,6 +169,16 @@ Memory 写操作除通用的 400、401、403、404、409 外，还会返回以�
 `document.source.evidence` 最多包含 10 条证据。每条必须引用同租户、同项目且由提议人拥有的 Run，共享提议的证据仅接受项目受众的 Application Run。每条可附一个属于该 Run 的消息、步骤或事件引用。服务端从源记录生成摘要，按 UTF-8 字符边界截断至最多 500 字节。
 
 已部署的数据库按 [Memory 存量 PostgreSQL 升级](memory-evolution-upgrade.md) 更新结构、回填检索投影并创建索引。
+
+### Worker 记忆提议
+
+`POST /internal/v1/worker/runs/{id}/memory-proposals` 仅向 `[Worker].AllowedServices` 内的服务注册。请求需要 `workerID`、`epoch`、已开始的 `stepID`、`scopeKind` 和 `document`，可附 `rationale`。更新提议需要成对提供 `targetEntryID` 和正整数 `baseRevision`。步骤须来自同一 Run 已持久化的 `propose_memory` 决策，使用 `Idempotent` 策略，记录的输入摘要与原始工具实参一致。API 也核对请求内容与冻结实参，按 JSON 语义比较正文。Go SDK 通过独立的 `WorkerMemoryProposalAPI.CreateWorkerMemoryProposal` 提供该调用。
+
+根 Run 必须已冻结 `memory` 工具集。可选 `OwnerPrivate`、租户级应用 Run 的 `ActorPrivate`，或项目应用 Run 的 `ActorProject`。后两者要求冻结的 actor 与 Run owner 相同。应用 Run 选择 `OwnerPrivate` 时，已声明的 actor 必须与 owner 相同。项目 Run 的两种私人提议都保留源项目分区。提交和批准要求当前 Forge 项目写权限，读取及返回证据的发起人撤回要求项目读权限。共享范围、子 Run 或权限不足返回 403。
+
+服务端确定归属和证据。Worker 请求中的 `document.validUntil` 必须省略或为 `null`。新建提议适用于所有 Agent，输出可见性为 `Private`，无有效期。更新提议核对类型，继承同范围活跃目标条目的 Agent 归属、输出可见性和有效期。更新时可省略 `document.subjectKey`，服务端会沿用目标主题键。显式填写与目标不同的主题键返回 400。首次创建提议以 `PendingReview` 等待人工审批。
+
+每个 Run 最多创建 10 个提议，所有状态均计入配额。同一 Run 和步骤以相同意图重试时，即使已经满额，响应仍返回原 ID 与当前状态。租约到期或 epoch 不符返回 409 `LeaseLost`，步骤无效、配额已满或同键异意图返回 409 `Conflict`。成功响应为 HTTP 200，仅含 `id`、`status` 和 `scopeKind`。成功和错误均带 `Cache-Control: no-store`。
 
 ## 进程探针
 

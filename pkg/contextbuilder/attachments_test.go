@@ -261,7 +261,7 @@ func TestRoundReductionKeepsOneFilesPinAndRecountsMedia(t *testing.T) {
 		Policy: Policy{Version: PolicyVersionV4}, AllowDropCurrentRounds: true,
 	}
 	original := mustBuild(t, in)
-	in.Budget.MaxInputBytes = 390
+	in.Budget.MaxInputBytes = 390 + int64(len(contextIntentNote))
 	got := mustBuild(t, in)
 	if got.DroppedRounds != 2 || len(got.Messages) != 2 ||
 		strings.Count(got.Messages[0].Content, `label="files"`) != 1 ||

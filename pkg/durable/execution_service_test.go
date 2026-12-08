@@ -31,6 +31,10 @@ func TestToolExecutionDoesNotRequireProject(t *testing.T) {
 			}},
 		},
 		{
+			name:     "memory without a filesystem",
+			toolsets: []string{ToolsetMemory},
+		},
+		{
 			name:     "filesystem",
 			toolsets: []string{"filesystem"},
 			filesystem: &sdk.FilesystemBinding{
@@ -63,7 +67,8 @@ func TestToolExecutionDoesNotRequireProject(t *testing.T) {
 				t.Fatalf("projectless tool execution: created=%t err=%v", created, err)
 			}
 			if run.Spec.Scope.ProjectID != "" || len(run.Spec.Tools) != len(tc.tools) ||
-				len(run.Spec.Toolsets) != len(tc.toolsets) {
+				len(run.Spec.Toolsets) != len(tc.toolsets) ||
+				(tc.filesystem == nil && run.Spec.Filesystem != nil) {
 				t.Fatalf("execution snapshot changed: %+v", run.Spec)
 			}
 			replayed, created, err := submitExecutionFixture(

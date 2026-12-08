@@ -216,6 +216,36 @@ func TestValidateAgentConfigRejectsReservedOrProprietaryTools(t *testing.T) {
 	}
 }
 
+func TestMemoryToolsetReservesOnlyItsExplicitSlot(t *testing.T) {
+	cfg := AgentConfig{
+		Model: ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 1,
+		Tools: make([]ToolSpec, 127),
+	}
+	for i := range cfg.Tools {
+		cfg.Tools[i] = ToolSpec{
+			Name: fmt.Sprintf("lookup_%d", i), URL: "https://tools.test/lookup",
+			Parameters: json.RawMessage(`{"type":"object"}`), Policy: ReadOnly,
+		}
+	}
+	cfg.Tools[0].Name, cfg.Tools[1].Name = ListHistoryMessagesToolName, ProposeMemoryToolName
+	if err := ValidateAgentConfig(cfg); err != nil {
+		t.Fatalf("legacy config with 127 tools and custom names: %v", err)
+	}
+	cfg.Toolsets = []string{ToolsetMemory}
+	cfg.Tools[1].Name = "custom_proposal"
+	if err := ValidateAgentConfig(cfg); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("memory toolset and 127 static tools: %v", err)
+	}
+	cfg.Tools = cfg.Tools[:126]
+	if err := ValidateAgentConfig(cfg); err != nil {
+		t.Fatalf("memory toolset and 126 static tools: %v", err)
+	}
+	cfg.Tools[1].Name = ProposeMemoryToolName
+	if err := ValidateAgentConfig(cfg); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("memory toolset with same-name static tool: %v", err)
+	}
+}
+
 func TestValidateSubAgentSpecs(t *testing.T) {
 	valid := SubAgentSpec{Name: "research-1", Description: "Research", AgentID: "agent-id"}
 	for _, test := range []struct {

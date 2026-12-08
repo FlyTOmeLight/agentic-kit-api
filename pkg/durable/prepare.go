@@ -59,7 +59,8 @@ func PrepareChatSubmission(
 	) (execution.PreparedSubmission, error) {
 		if len(config.SubAgents) != len(facts.SubAgents) ||
 			len(config.Skills) != len(facts.Skills) ||
-			len(config.Toolsets) > 0 || anySubAgentHasToolsets(facts.SubAgents) {
+			agent.RequiresFilesystem(config.Toolsets) || anySubAgentRequiresFilesystem(facts.SubAgents) ||
+			anySubAgentHasMemoryToolset(facts.SubAgents) {
 			return execution.PreparedSubmission{}, ErrInvalid
 		}
 		spec := execution.CompileRunSpec(config, agentID, version, facts.Query, nil, nil, facts.Attachments...)
@@ -112,7 +113,7 @@ func PrepareApplicationSubmission(
 			attachments = input.Attachments
 		}
 		if len(config.SubAgents) != len(facts.SubAgents) ||
-			len(config.Skills) != len(facts.Skills) {
+			len(config.Skills) != len(facts.Skills) || anySubAgentHasMemoryToolset(facts.SubAgents) {
 			return execution.PreparedSubmission{}, ErrInvalid
 		}
 		spec := execution.CompileRunSpec(
@@ -131,7 +132,8 @@ func PrepareApplicationSubmission(
 			!browserpolicy.ValidWorkspace(spec.Filesystem.Workspace)) {
 			return execution.PreparedSubmission{}, ErrInvalid
 		}
-		needsFilesystem := len(spec.Toolsets) > 0 || anySubAgentHasToolsets(facts.SubAgents)
+		needsFilesystem := agent.RequiresFilesystem(spec.Toolsets) ||
+			anySubAgentRequiresFilesystem(facts.SubAgents)
 		if needsFilesystem {
 			if spec.Filesystem == nil || spec.Filesystem.Validate() != nil ||
 				(spec.Filesystem.Provider != "AIO" && spec.Filesystem.Provider != "Sandbox") ||
@@ -181,9 +183,18 @@ func PrepareApplicationSubmission(
 	}
 }
 
-func anySubAgentHasToolsets(subAgents []execution.SubAgentSnapshot) bool {
+func anySubAgentRequiresFilesystem(subAgents []execution.SubAgentSnapshot) bool {
 	for _, sub := range subAgents {
-		if len(sub.Toolsets) > 0 {
+		if agent.RequiresFilesystem(sub.Toolsets) {
+			return true
+		}
+	}
+	return false
+}
+
+func anySubAgentHasMemoryToolset(subAgents []execution.SubAgentSnapshot) bool {
+	for _, sub := range subAgents {
+		if slices.Contains(sub.Toolsets, agent.ToolsetMemory) {
 			return true
 		}
 	}

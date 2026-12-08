@@ -59,6 +59,7 @@ func (s *Service) CreateProposal(
 	if len(doc.Source.Evidence) > maxProposalEvidence {
 		return nil, memory.ErrInvalid
 	}
+	admissionErr := validateSensitiveDocument(doc, req.Rationale)
 	evidence := append([]memory.SourceEvidence(nil), doc.Source.Evidence...)
 	for i := range evidence {
 		if !validEvidenceReference(evidence[i]) {
@@ -96,17 +97,24 @@ func (s *Service) CreateProposal(
 				return err
 			}
 		}
-		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{
-			{Name: "tenant_id"}, {Name: "owner_id"}, {Name: "request_key"},
-		}, DoNothing: true}).Create(&row)
-		if res.Error != nil {
-			return res.Error
+		created := false
+		if admissionErr == nil {
+			res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{
+				{Name: "tenant_id"}, {Name: "owner_id"}, {Name: "request_key"},
+			}, DoNothing: true}).Create(&row)
+			if res.Error != nil {
+				return res.Error
+			}
+			created = res.RowsAffected != 0
 		}
-		if res.RowsAffected == 0 {
+		if !created {
 			row = table.MemoryProposal{}
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("tenant_id = ? AND owner_id = ? AND request_key = ?", doc.Scope.Tenant, caller, requestKey).
 				Take(&row).Error; err != nil {
+				if admissionErr != nil && errors.Is(err, gorm.ErrRecordNotFound) {
+					return admissionErr
+				}
 				return err
 			}
 			if row.IntentDigest != digest || row.ActorID != actor {
@@ -154,6 +162,9 @@ func (s *Service) CreateProposal(
 		if err := validateStoredDocument(doc); err != nil {
 			return err
 		}
+		if err := validateSensitiveDocument(doc, row.Rationale); err != nil {
+			return err
+		}
 		row.Document = *doc
 		if err := updateProposal(tx, &row, map[string]any{"document": mustMarshal(doc)}); err != nil {
 			return err
@@ -174,15 +185,20 @@ func (s *Service) CreateProposal(
 }
 
 func proposalIntentDigest(req memory.ProposalInput) string {
+	req.Document.Body = canonicalProposalBody(req.Document.Body)
+	sum := sha256.Sum256(mustMarshal(req))
+	return hex.EncodeToString(sum[:])
+}
+
+func canonicalProposalBody(raw json.RawMessage) json.RawMessage {
 	// Canonicalize object key order and whitespace while preserving JSON numbers.
-	decoder := json.NewDecoder(bytes.NewReader(req.Document.Body))
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var body any
 	if decoder.Decode(&body) == nil {
-		req.Document.Body = mustMarshal(body)
+		return mustMarshal(body)
 	}
-	sum := sha256.Sum256(mustMarshal(req))
-	return hex.EncodeToString(sum[:])
+	return raw
 }
 
 func (s *Service) ApproveProposal(
@@ -224,6 +240,11 @@ func (s *Service) reviewProposal(
 		if err := s.authorizeProjectWrite(ctx, caller, row.Document.Scope); err != nil {
 			return nil, err
 		}
+	} else if strings.HasPrefix(row.RequestKey, workerProposalRequestPrefix) {
+		// Withdrawal returns the proposal, including its Run evidence.
+		if err := s.authorizeProjectRead(ctx, caller, scope); err != nil {
+			return nil, err
+		}
 	}
 	if approve {
 		if err := validateWriteScope(row.Document.Scope, caller, actor); err != nil {
@@ -261,6 +282,9 @@ func (s *Service) reviewProposal(
 			return memory.ErrConflict
 		}
 
+		if _, found := memory.DetectSensitiveText(note); found {
+			return memory.ErrSensitiveContent
+		}
 		now, err := proposalClock(tx)
 		if err != nil {
 			return err
@@ -274,6 +298,9 @@ func (s *Service) reviewProposal(
 				"status": memory.ProposalRejected, "reviewed_by": caller, "review_note": note,
 				"reviewed_at": now.Unix(), "review_request_key": key,
 			})
+		}
+		if err := validateSensitiveDocument(&row.Document, row.Rationale); err != nil {
+			return err
 		}
 		target, targetErr := proposalTarget(tx, &row)
 		if targetErr != nil && !errors.Is(targetErr, memory.ErrInvalid) {
@@ -306,8 +333,20 @@ func proposalTarget(tx *gorm.DB, row *table.MemoryProposal) (*memory.Entry, erro
 		return nil, nil
 	}
 	doc := &row.Document
+	entry, err := activeProposalTarget(tx, doc.Scope, row.TargetEntryID)
+	if err != nil {
+		return nil, err
+	}
+	if entry.AgentID != doc.AgentID || entry.Kind != doc.Kind || entry.SubjectKey != doc.SubjectKey {
+		return nil, memory.ErrInvalid
+	}
+	return entry, nil
+}
+
+func activeProposalTarget(tx *gorm.DB, scope memory.Scope, entryID string) (*memory.Entry, error) {
 	var target table.MemoryEntry
-	if err := tx.Where("tenant_id = ? AND id = ?", row.TenantID, row.TargetEntryID).
+	if err := tx.Where("tenant_id = ? AND id = ? AND owner_id = ? AND project_id = ?", scope.Tenant, entryID, scope.Owner, scope.Project).
+		Where("scope_kind = ? AND actor_id = ? AND retired_at IS NULL", scope.Kind, scope.Actor).
 		Take(&target).
 		Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -315,12 +354,7 @@ func proposalTarget(tx *gorm.DB, row *table.MemoryProposal) (*memory.Entry, erro
 		}
 		return nil, err
 	}
-	entry := target.ToDomain()
-	if entry.RetiredAt != nil || entry.Scope != doc.Scope || entry.AgentID != doc.AgentID ||
-		entry.Kind != doc.Kind || entry.SubjectKey != doc.SubjectKey {
-		return nil, memory.ErrInvalid
-	}
-	return entry, nil
+	return target.ToDomain(), nil
 }
 
 func stageProposal(
@@ -367,7 +401,7 @@ func (s *Service) finishProposal(
 		return nil, operationRejection(op)
 	}
 	if op.Status == memory.OperationPending {
-		if _, err := s.runContentOperation(ctx, op); err != nil {
+		if _, err := s.runContentOperation(ctx, op, nil); err != nil {
 			if errors.Is(err, memory.ErrForbidden) && op.ProposalID != "" {
 				if rejectErr := s.rejectForbiddenProposalOperation(ctx, op); rejectErr != nil {
 					return nil, rejectErr

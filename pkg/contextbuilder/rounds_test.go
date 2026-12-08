@@ -148,7 +148,7 @@ func TestBuildAutoPinsDroppedInitialUserQuery(t *testing.T) {
 		Policy:                 Policy{Version: PolicyVersionV4},
 		AllowDropCurrentRounds: true,
 	}
-	in.Budget.MaxInputBytes = 420
+	in.Budget.MaxInputBytes = 420 + int64(len(contextIntentNote))
 	got := mustBuild(t, in)
 	if got.DroppedRounds != 2 || got.Messages[0].Role != RoleSystem ||
 		got.Messages[1].Role != RoleUser || !strings.Contains(got.Messages[1].Content, query) {

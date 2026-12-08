@@ -80,3 +80,31 @@ func TestFilesystemBindingIsFrozenAndRequired(t *testing.T) {
 		t.Fatalf("binding changed on replay: %v", err)
 	}
 }
+
+func TestChatMemoryToolsetWithoutFilesystemAndChildIsolation(t *testing.T) {
+	t.Parallel()
+	store := testStore(t)
+	cfg := AgentConfig{
+		Model: ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 5,
+		Toolsets: []string{ToolsetMemory}, SelfDelegate: true,
+	}
+	configured := createAgentFixture(t, store, "owner", "memory", cfg)
+	publishAgentFixture(t, store, "owner", configured.ID, configured.Revision)
+	session, err := store.CreateSession(t.Context(), "owner", configured.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, created, err := submitFixture(t, store, "owner", session.ID, NewID(), "remember", time.Hour, 3, cfg)
+	if err != nil || !created || run.Spec.Filesystem != nil ||
+		len(run.Spec.Toolsets) != 1 || run.Spec.Toolsets[0] != ToolsetMemory {
+		t.Fatalf("memory-only chat = %+v, created %t, %v", run, created, err)
+	}
+	child, err := childSpec(run.Spec, ChildSpawnRequest{Query: "subtask"}, true)
+	if err != nil || len(child.Toolsets) != 0 || child.Filesystem != nil {
+		t.Fatalf("self-delegated child inherited memory: %+v, %v", child, err)
+	}
+	run.Spec.SubAgents = []SubAgentSnapshot{{Name: "review", Toolsets: []string{ToolsetMemory}}}
+	if _, err := childSpec(run.Spec, ChildSpawnRequest{SubAgent: "review"}, true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("child with a frozen memory toolset: %v", err)
+	}
+}

@@ -71,6 +71,7 @@ type BrowserPolicy = agent.BrowserPolicy
 const (
 	ToolsetFilesystem         = agent.ToolsetFilesystem
 	ToolsetBrowser            = agent.ToolsetBrowser
+	ToolsetMemory             = agent.ToolsetMemory
 	BrowserToolPrefix         = agent.BrowserToolPrefix
 	BrowserNavigateToolName   = agent.BrowserNavigateToolName
 	BrowserSnapshotToolName   = agent.BrowserSnapshotToolName
@@ -94,6 +95,10 @@ type Session = execution.Session
 type ForkSessionOptions = execution.ForkSessionOptions
 
 type SessionMessage = execution.SessionMessage
+
+type SessionHistoryItem = execution.SessionHistoryItem
+
+type SessionHistoryPage = execution.SessionHistoryPage
 
 type Spec = execution.Spec
 
@@ -144,22 +149,24 @@ type StepDecision = execution.StepDecision
 type StepOutcome = execution.StepOutcome
 
 const (
-	BoundaryModelStarted       = execution.BoundaryModelStarted
-	BoundaryComplete           = execution.BoundaryComplete
-	BoundaryFail               = execution.BoundaryFail
-	BoundaryAwaitClarification = execution.BoundaryAwaitClarification
-	BoundaryAwaitReview        = execution.BoundaryAwaitReview
-	BoundaryAwaitExternal      = execution.BoundaryAwaitExternal
-	BoundaryBlock              = execution.BoundaryBlock
-	InteractionClarification   = execution.InteractionClarification
-	InteractionReview          = execution.InteractionReview
-	StepExecute                = execution.StepExecute
-	StepReplay                 = execution.StepReplay
-	StepUncertain              = execution.StepUncertain
-	StepExternalWait           = execution.StepExternalWait
-	DelegateSubAgentToolName   = agent.DelegateSubAgentToolName
-	ReadStepResultToolName     = agent.ReadStepResultToolName
-	LoadSkillToolName          = agent.LoadSkillToolName
+	BoundaryModelStarted        = execution.BoundaryModelStarted
+	BoundaryComplete            = execution.BoundaryComplete
+	BoundaryFail                = execution.BoundaryFail
+	BoundaryAwaitClarification  = execution.BoundaryAwaitClarification
+	BoundaryAwaitReview         = execution.BoundaryAwaitReview
+	BoundaryAwaitExternal       = execution.BoundaryAwaitExternal
+	BoundaryBlock               = execution.BoundaryBlock
+	InteractionClarification    = execution.InteractionClarification
+	InteractionReview           = execution.InteractionReview
+	StepExecute                 = execution.StepExecute
+	StepReplay                  = execution.StepReplay
+	StepUncertain               = execution.StepUncertain
+	StepExternalWait            = execution.StepExternalWait
+	DelegateSubAgentToolName    = agent.DelegateSubAgentToolName
+	ReadStepResultToolName      = agent.ReadStepResultToolName
+	ListHistoryMessagesToolName = agent.ListHistoryMessagesToolName
+	ProposeMemoryToolName       = agent.ProposeMemoryToolName
+	LoadSkillToolName           = agent.LoadSkillToolName
 )
 
 const (

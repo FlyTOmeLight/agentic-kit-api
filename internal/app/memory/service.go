@@ -100,7 +100,7 @@ func (s *Service) Create(
 	doc.Source.Actor = actor
 	doc.EntryID = newEntryID()
 	op := operationFromDocument(&doc, owner, actor, requestKey, memory.OperationCreate, 0)
-	return s.runContentOperation(ctx, op)
+	return s.runContentOperation(ctx, op, validateSensitiveDocument(&doc))
 }
 
 // Get returns one entry if the caller is authorized.
@@ -210,7 +210,7 @@ func (s *Service) prepareRevisioned(
 	doc.Source.Actor = actor
 	doc.EntryID = entryID
 	op := operationFromDocument(&doc, owner, actor, requestKey, opType, expectedRevision)
-	return s.runContentOperation(ctx, op)
+	return s.runContentOperation(ctx, op, validateSensitiveDocument(&doc))
 }
 
 // runContentOperation executes the receipt-driven publish flow: prepare the
@@ -219,8 +219,9 @@ func (s *Service) prepareRevisioned(
 func (s *Service) runContentOperation(
 	ctx context.Context,
 	op *memory.Operation,
+	admissionErr error,
 ) (*memory.Entry, error) {
-	entry, archived, err := s.prepare(ctx, op)
+	entry, archived, err := s.prepare(ctx, op, admissionErr)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +248,7 @@ func (s *Service) runContentOperation(
 // prepare persists the operation receipt and, for a new create, resolves the
 // fixed storage binding. It replays an existing receipt: identical intents
 // continue the original operation, different intents conflict.
-func (s *Service) prepare(ctx context.Context, op *memory.Operation) (*memory.Entry, bool, error) {
+func (s *Service) prepare(ctx context.Context, op *memory.Operation, admissionErr error) (*memory.Entry, bool, error) {
 	var entry *memory.Entry
 	var archived bool
 	var rejection error
@@ -258,7 +259,7 @@ func (s *Service) prepare(ctx context.Context, op *memory.Operation) (*memory.En
 		if err != nil {
 			return err
 		}
-		if proposal == nil {
+		if proposal == nil && admissionErr == nil {
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
 				Create(table.MemoryOperationFromDomain(op)).Error; err != nil {
 				return err
@@ -267,6 +268,9 @@ func (s *Service) prepare(ctx context.Context, op *memory.Operation) (*memory.En
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("tenant_id = ? AND owner_id = ? AND request_key = ?", op.TenantID, op.OwnerID, op.RequestKey).
 			Take(&row).Error; err != nil {
+			if admissionErr != nil && errors.Is(err, gorm.ErrRecordNotFound) {
+				return admissionErr
+			}
 			return err
 		}
 		existing := row.ToDomain()
@@ -1124,6 +1128,13 @@ func validateManualDocument(doc *memory.Document) error {
 	return validateDocumentContent(doc)
 }
 
+func validateSensitiveDocument(doc *memory.Document, extraTexts ...string) error {
+	if _, found := memory.DetectSensitiveContent(doc, extraTexts...); found {
+		return memory.ErrSensitiveContent
+	}
+	return nil
+}
+
 func validateStoredDocument(doc *memory.Document) error {
 	switch doc.Source.Class {
 	case memory.SourceHumanConfirmed:
@@ -1145,10 +1156,16 @@ func validateStoredDocument(doc *memory.Document) error {
 }
 
 func validateDocumentContent(doc *memory.Document) error {
-	if doc.Kind != memory.KindFact && doc.Kind != memory.KindPreference && doc.Kind != memory.KindProcedure {
+	if doc.SubjectKey == "" && doc.Kind != memory.KindFact {
 		return memory.ErrInvalid
 	}
-	if doc.SubjectKey == "" && doc.Kind != memory.KindFact {
+	return validateDocumentFields(doc)
+}
+
+// validateDocumentFields checks content before a Worker merge resolves the
+// subject from its authorized target.
+func validateDocumentFields(doc *memory.Document) error {
+	if doc.Kind != memory.KindFact && doc.Kind != memory.KindPreference && doc.Kind != memory.KindProcedure {
 		return memory.ErrInvalid
 	}
 	if len(doc.Summary) == 0 || len(doc.Summary) > 200 {

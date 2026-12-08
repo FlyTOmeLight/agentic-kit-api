@@ -26,6 +26,7 @@ type routes struct {
 	session                 *session.Controller
 	run                     *run.Controller
 	memory                  *appmemory.Controller
+	workerProposals         *appmemory.Service
 	memoryRecovery          pendingResumer
 	sandbox                 *sandboxcenter.Controller
 	sandboxStore            *sandboxcenter.Store
@@ -69,6 +70,7 @@ func newRoutes(
 		),
 		run:                     run.NewController(store, exec, cache, callbackCfg),
 		memory:                  appmemory.NewController(memorySvc),
+		workerProposals:         memorySvc,
 		sandboxStore:            sandboxStore,
 		memoryRecovery:          memorySvc,
 		authentication:          authentication,
@@ -112,7 +114,11 @@ func (r *routes) register(router *core.RouterGroup) {
 		}
 	}
 	if len(r.authentication.Worker) > 0 {
-		r.run.RegisterWorkerRoutes(router, r.attachmentAccessEnabled, r.authentication.Worker...)
+		r.run.RegisterWorkerRoutes(
+			router,
+			r.attachmentAccessEnabled,
+			r.workerProposals,
+			r.authentication.Worker...)
 	}
 	if r.memory != nil {
 		r.memory.RegisterRoutes(v1)

@@ -50,6 +50,13 @@ type ProposalInput struct {
 	ExpiresAt     *int64   `json:"expiresAt,omitempty"`
 }
 
+// WorkerProposalReceipt contains the metadata a Worker needs to resume its step.
+type WorkerProposalReceipt struct {
+	ID        string         `json:"id"`
+	Status    ProposalStatus `json:"status"`
+	ScopeKind ScopeKind      `json:"scopeKind"`
+}
+
 // ProposalFilter narrows the proposals visible in the current request scope.
 type ProposalFilter struct {
 	Status        ProposalStatus `form:"status"`

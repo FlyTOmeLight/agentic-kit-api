@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -64,6 +65,28 @@ func failedGoalIteration(t *testing.T, store *Store) (*Goal, *Run) {
 		t.Fatal(err)
 	}
 	return current, run
+}
+
+func TestGoalIterationDoesNotRequireWorkspaceCheckpointForMemoryToolset(t *testing.T) {
+	t.Parallel()
+	store := testStore(t)
+	_, previous := failedGoalIteration(t, store)
+	var row table.Run
+	if err := store.DB().Where("id = ?", previous.ID).Take(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	row.Spec.Toolsets = []string{ToolsetMemory}
+	row.Spec.SubAgents = []SubAgentSnapshot{{Name: "files", Toolsets: []string{ToolsetFilesystem}}}
+	row.Spec.Filesystem = &FilesystemBinding{
+		Provider: "AIO", URL: "https://sandbox.test", TokenEnv: "SANDBOX_TOKEN", Workspace: "/workspace",
+	}
+	if err := store.DB().Model(&row).Select("spec").Updates(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	next, err := store.QueueGoalIteration(t.Context())
+	if err != nil || next.Spec.Filesystem == nil || !slices.Contains(next.Spec.Toolsets, ToolsetMemory) {
+		t.Fatalf("memory root with child filesystem did not continue: %+v, %v", next, err)
+	}
 }
 
 func TestGoalIterationConcurrentAndFrozen(t *testing.T) {

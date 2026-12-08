@@ -36,6 +36,13 @@ func Respond(c *core.Context, err error) {
 		)
 	case errors.Is(err, memory.ErrUnavailable):
 		serrors.Abort(c, http.StatusServiceUnavailable, "MemoryUnavailable", "memory dependency unavailable")
+	case errors.Is(err, memory.ErrSensitiveContent):
+		serrors.Abort(
+			c,
+			http.StatusBadRequest,
+			"InvalidParameter",
+			"memory content contains disallowed sensitive information",
+		)
 	case errors.Is(err, durable.ErrInvalid), errors.Is(err, memory.ErrInvalid):
 		serrors.Abort(c, 400, "InvalidParameter", "invalid input")
 	case errors.Is(err, durable.ErrNotFound), errors.Is(err, memory.ErrNotFound):

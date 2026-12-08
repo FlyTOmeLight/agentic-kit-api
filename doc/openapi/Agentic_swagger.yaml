@@ -306,6 +306,33 @@ definitions:
     required:
     - agentID
     type: object
+  agenticv1.CreateWorkerMemoryProposalRequest:
+    properties:
+      baseRevision:
+        type: integer
+      document:
+        $ref: '#/definitions/memory.Document'
+      epoch:
+        minimum: 1
+        type: integer
+      rationale:
+        type: string
+      scopeKind:
+        type: string
+      stepID:
+        type: string
+      targetEntryID:
+        type: string
+      workerID:
+        maxLength: 128
+        type: string
+    required:
+    - document
+    - epoch
+    - scopeKind
+    - stepID
+    - workerID
+    type: object
   agenticv1.ExecutionSpec:
     properties:
       agentID:
@@ -1224,6 +1251,15 @@ definitions:
         type: integer
       versionRef:
         $ref: '#/definitions/memory.VersionRef'
+    type: object
+  memory.WorkerProposalReceipt:
+    properties:
+      id:
+        type: string
+      scopeKind:
+        type: string
+      status:
+        type: string
     type: object
   run.BlockedRunItem:
     properties:
@@ -2453,6 +2489,62 @@ paths:
             - Content-Length
             schema:
               type: file
+  /internal/v1/worker/runs/{id}/memory-proposals:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Run ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: JSON 请求
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/agenticv1.CreateWorkerMemoryProposalRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 提议回执
+          headers:
+            Cache-Control:
+              description: no-store
+              type: string
+          schema:
+            $ref: '#/definitions/memory.WorkerProposalReceipt'
+        "400":
+          description: 参数无效或文档包含敏感信息
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "401":
+          description: 服务身份校验失败
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: 权限不足、范围不允许或请求与冻结工具实参不匹配
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "404":
+          description: Run 不存在
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "409":
+          description: 租约失效、工具步骤无效、配额或幂等冲突
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "503":
+          description: 项目权限服务暂不可用
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 提交 Worker 记忆提议
+      tags:
+      - Run
   /internal/v1/worker/runs/{id}/skills/read:
     post:
       consumes:

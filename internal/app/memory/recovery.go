@@ -103,7 +103,7 @@ func (s *Service) ResumePending(ctx context.Context, limit int) (int, error) {
 			continue
 		}
 		if op.ProposalID != "" {
-			_, err := s.runContentOperation(opCtx, op)
+			_, err := s.runContentOperation(opCtx, op, nil)
 			cancel()
 			if err == nil {
 				resumed++

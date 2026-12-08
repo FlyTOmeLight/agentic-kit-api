@@ -12,8 +12,22 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 )
 
-// ReadStepResult restores a completed tool result for the current run.
+// ReadStepResult restores a completed tool result for the current run or a
+// qualified step in its visible session history.
 func (s *Store) ReadStepResult(ctx context.Context, l Lease, stepID string) (string, error) {
+	return s.readStepResult(ctx, l, "", stepID)
+}
+
+// ReadStepResultByRun resolves a raw step ID in the specified Run. An empty
+// targetRunID uses the legacy single-string lookup.
+func (s *Store) ReadStepResultByRun(ctx context.Context, l Lease, targetRunID, stepID string) (string, error) {
+	if targetRunID == "" {
+		return s.ReadStepResult(ctx, l, stepID)
+	}
+	return s.readStepResult(ctx, l, targetRunID, stepID)
+}
+
+func (s *Store) readStepResult(ctx context.Context, l Lease, targetRunID, stepID string) (string, error) {
 	if stepID == "" {
 		return "", ErrInvalid
 	}
@@ -22,17 +36,55 @@ func (s *Store) ReadStepResult(ctx context.Context, l Lease, stepID string) (str
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err := lockLease(ctx, table.TenantQuery(ctx, tx), l); err != nil {
+	run, err := table.LockRunLease(table.TenantQuery(ctx, tx), l)
+	if err != nil {
 		return "", err
 	}
-	var step table.Step
-	if err := tx.Select("result").
-		Where("run_id = ? AND step_id = ? AND status = ?", l.RunID, stepID, "Completed").
-		Take(&step).Error; err != nil {
-		return "", recordError(err)
+	var result string
+	if targetRunID == "" {
+		result, err = completedStepResult(tx, run.ID, stepID)
+		if errors.Is(err, ErrNotFound) {
+			runID, rawStepID, qualified := strings.Cut(stepID, ":")
+			if !qualified || runID == "" || rawStepID == "" {
+				return "", ErrNotFound
+			}
+			result, err = stepResultFromRun(tx, run, runID, rawStepID)
+		}
+	} else {
+		result, err = stepResultFromRun(tx, run, targetRunID, stepID)
+	}
+	if err != nil {
+		return "", err
 	}
 	if err := tx.Commit().Error; err != nil {
 		return "", err
+	}
+	return result, nil
+}
+
+func stepResultFromRun(tx *gorm.DB, run *table.Run, targetRunID, stepID string) (string, error) {
+	if targetRunID != run.ID {
+		start, err := currentRunStartSeq(tx, run)
+		if err != nil {
+			return "", err
+		}
+		var visible struct{ Seq int64 }
+		err = visibleSessionHistory(tx, run, start).Select("m.seq").
+			Where("m.run_id = ? AND m.kind IN ? AND m.message->>'toolCallID' = ?", targetRunID, historyResultKinds, stepID).
+			Take(&visible).Error
+		if err != nil {
+			return "", recordError(err)
+		}
+	}
+	return completedStepResult(tx, targetRunID, stepID)
+}
+
+func completedStepResult(tx *gorm.DB, runID, stepID string) (string, error) {
+	var step table.Step
+	if err := tx.Select("result").
+		Where("run_id = ? AND step_id = ? AND status = ?", runID, stepID, "Completed").
+		Take(&step).Error; err != nil {
+		return "", recordError(err)
 	}
 	return step.Result, nil
 }

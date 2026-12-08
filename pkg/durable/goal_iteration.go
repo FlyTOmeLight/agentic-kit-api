@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/memory"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 )
@@ -102,7 +103,7 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 	case !s.browserEnabled && spec.UsesBrowser():
 		reason = "browser toolset is disabled"
 	}
-	if reason == "" && len(spec.Toolsets) > 0 && spec.Filesystem != nil {
+	if reason == "" && agent.RequiresFilesystem(spec.Toolsets) && spec.Filesystem != nil {
 		filesystem := *spec.Filesystem
 		workspace := path.Clean(filesystem.Workspace)
 		if filesystem.Provider != "Sandbox" ||

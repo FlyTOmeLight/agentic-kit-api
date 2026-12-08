@@ -49,6 +49,10 @@ func ValidateAgentConfig(c AgentConfig) error {
 		reservedTools++ // Reserve a slot for load_skill.
 	}
 	hasBrowser := slices.Contains(c.Toolsets, ToolsetBrowser)
+	hasMemory := slices.Contains(c.Toolsets, ToolsetMemory)
+	if hasMemory {
+		reservedTools++
+	}
 	if hasBrowser {
 		reservedTools += 9
 	}
@@ -79,7 +83,7 @@ func ValidateAgentConfig(c AgentConfig) error {
 	}
 	seenSets := map[string]bool{}
 	for _, set := range c.Toolsets {
-		if (set != ToolsetFilesystem && set != ToolsetBrowser) || seenSets[set] {
+		if (set != ToolsetFilesystem && set != ToolsetBrowser && set != ToolsetMemory) || seenSets[set] {
 			return ErrInvalidConfig
 		}
 		seenSets[set] = true
@@ -90,7 +94,7 @@ func ValidateAgentConfig(c AgentConfig) error {
 		if strings.TrimSpace(t.Name) == "" || strings.HasPrefix(t.Name, MCPToolPrefix) ||
 			strings.HasPrefix(t.Name, BrowserToolPrefix) ||
 			t.Name == DelegateSubAgentToolName || t.Name == ReadStepResultToolName ||
-			t.Name == LoadSkillToolName ||
+			t.Name == LoadSkillToolName || (hasMemory && t.Name == ProposeMemoryToolName) ||
 			seen[t.Name] || json.Unmarshal(t.Parameters, &params) != nil ||
 			params == nil ||
 			params["type"] != "object" {

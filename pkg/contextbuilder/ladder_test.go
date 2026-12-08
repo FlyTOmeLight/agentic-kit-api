@@ -17,19 +17,23 @@ func TestBuildLadderReducesOneResultAtATime(t *testing.T) {
 	turn[4].ToolName = "read_file"
 	turn[6].Exempt = true
 	in := BuildInput{
-		CurrentTurn: turn,
-		Policy:      Policy{Version: PolicyVersionV4},
-		Budget:      Budget{CounterVersion: CJKWeightedCounterVersion},
-		Counter:     cjkWeightedCounter{},
+		FrozenMaterials: FrozenMaterials{BaseSummary: "prior progress"},
+		CurrentTurn:     turn,
+		Policy:          Policy{Version: PolicyVersionV4},
+		Budget:          Budget{CounterVersion: CJKWeightedCounterVersion},
+		Counter:         cjkWeightedCounter{},
 	}
 	before := appendMessages(nil, turn)
+	withSummary := func(messages []Message) []Message {
+		return append([]Message{renderContext(in.FrozenMaterials.BaseSummary, nil)}, messages...)
+	}
 	full := mustBuild(t, in)
 	preview := appendMessages(nil, turn)
 	preview[2].Content = previewToolResult(content, DefaultLadderPreviewBytes)
-	in.TargetInputBytes = measureMessages(in.Counter, preview).bytes
+	in.TargetInputBytes = measureMessages(in.Counter, withSummary(preview)).bytes
 	first := mustBuild(t, in)
 	if first.LadderPreviewed != 1 || first.LadderStubbed != 0 || !first.TargetMet ||
-		!reflect.DeepEqual(first.Messages, preview) {
+		!reflect.DeepEqual(first.Messages, withSummary(preview)) {
 		t.Fatalf(
 			"first reduction = previews %d, stubs %d, met %v",
 			first.LadderPreviewed,
@@ -38,7 +42,7 @@ func TestBuildLadderReducesOneResultAtATime(t *testing.T) {
 		)
 	}
 	if full.LadderPreviewed != 0 || full.LadderStubbed != 0 || !full.TargetMet ||
-		!reflect.DeepEqual(full.Messages, turn) {
+		!reflect.DeepEqual(full.Messages, withSummary(turn)) {
 		t.Fatal("build with enough budget changed the turn")
 	}
 
@@ -50,10 +54,10 @@ func TestBuildLadderReducesOneResultAtATime(t *testing.T) {
 		len(content),
 		content[:DefaultStubHeadRunes]+"...",
 	)
-	in.TargetInputBytes = measureMessages(in.Counter, preview).bytes
+	in.TargetInputBytes = measureMessages(in.Counter, withSummary(preview)).bytes
 	ok := mustBuild(t, in)
 	if ok.LadderPreviewed != 4 || ok.LadderStubbed != 1 || ok.ProjectedToolResults != 1 ||
-		!ok.TargetMet || !reflect.DeepEqual(ok.Messages, preview) {
+		!ok.TargetMet || !reflect.DeepEqual(ok.Messages, withSummary(preview)) {
 		t.Fatalf(
 			"success pass = previews %d, stubs %d, met %v",
 			ok.LadderPreviewed,
@@ -61,7 +65,7 @@ func TestBuildLadderReducesOneResultAtATime(t *testing.T) {
 			ok.TargetMet,
 		)
 	}
-	if strings.Contains(ok.Messages[4].Content, "\n") {
+	if strings.Contains(ok.Messages[5].Content, "\n") {
 		t.Fatal("stub contains a line break")
 	}
 
@@ -73,7 +77,7 @@ func TestBuildLadderReducesOneResultAtATime(t *testing.T) {
 	in.TargetInputBytes--
 	failed := mustBuild(t, in)
 	if failed.LadderStubbed != 2 || failed.ProjectedToolResults != 2 ||
-		!failed.TargetMet || !reflect.DeepEqual(failed.Messages, preview) {
+		!failed.TargetMet || !reflect.DeepEqual(failed.Messages, withSummary(preview)) {
 		t.Fatalf("error pass = stubs %d, met %v", failed.LadderStubbed, failed.TargetMet)
 	}
 	if err := ValidateGroup(failed.Messages); err != nil {

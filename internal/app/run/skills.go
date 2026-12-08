@@ -11,18 +11,22 @@ import (
 	sdk "github.com/FlyTOmeLight/agentic-kit-api/sdk/go/agenticv1"
 )
 
-func (h *Controller) RegisterWorkerRoutes(router core.Router, attachmentAccess bool, auth ...core.HandlerFunc) {
+func (h *Controller) RegisterWorkerRoutes(
+	router core.Router, attachmentAccess bool, proposals workerProposalCreator, auth ...core.HandlerFunc,
+) {
 	group := router.Group("/internal/v1/worker")
 	worker := group.Group("", auth...)
 	worker.POST("/runs/:id/skills/read", h.readSkillFile)
-	attachments := group.Group("", func(c *core.Context) {
+	private := group.Group("", func(c *core.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Next()
 	})
+	privateWorker := private.Group("", auth...)
+	privateWorker.POST("/runs/:id/memory-proposals", createWorkerMemoryProposal(proposals))
 	if attachmentAccess {
-		attachments.Group("", auth...).POST("/runs/:id/attachments/access", h.accessAttachment)
+		privateWorker.POST("/runs/:id/attachments/access", h.accessAttachment)
 	} else {
-		attachments.POST("/runs/:id/attachments/access", func(c *core.Context) {
+		private.POST("/runs/:id/attachments/access", func(c *core.Context) {
 			c.AbortWithStatus(http.StatusNotFound)
 		})
 	}
