@@ -58,7 +58,8 @@ type K8sConfig struct {
 	// anything above 24h, so this is clamped to 86400s.
 	MaxLifetime time.Duration
 
-	Checkpoints CheckpointConfig
+	Checkpoints   CheckpointConfig
+	NetworkPolicy NetworkPolicyConfig
 }
 
 func (c K8sConfig) valid() error {
@@ -75,12 +76,16 @@ func (c K8sConfig) valid() error {
 	); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
+	if err := c.NetworkPolicy.valid(c.Namespace); err != nil {
+		return fmt.Errorf("%w: Sandbox.NetworkPolicy: %w", ErrInvalidInput, err)
+	}
 	return nil
 }
 
 // Provider schedules and tears down sandbox pods.
 type Provider struct {
 	cfg K8sConfig
+	*networkPolicyState
 }
 
 func NewProvider(cfg K8sConfig) (*Provider, error) {
@@ -114,7 +119,11 @@ func NewProvider(cfg K8sConfig) (*Provider, error) {
 	if cfg.MaxLifetime <= 0 || cfg.MaxLifetime > 86400*time.Second {
 		cfg.MaxLifetime = 86400 * time.Second
 	}
-	return &Provider{cfg: cfg}, nil
+	policies, err := cfg.NetworkPolicy.compileNetworkPolicies(cfg.Namespace)
+	if err != nil {
+		return nil, fmt.Errorf("encode sandbox network policies: %w", err)
+	}
+	return &Provider{cfg: cfg, networkPolicyState: policies}, nil
 }
 
 // LeaseDeadline clamps a requested deadline to the guard instance lifetime.
@@ -163,15 +172,19 @@ func (p *Provider) podManifest(sb Sandbox, admission admissionRequest) map[strin
 	if hardSeconds < 1 {
 		hardSeconds = 1
 	}
+	labels := map[string]any{
+		managedByLabel:      sandboxCenterManager,
+		"sandbox-center/id": sb.ID,
+	}
+	if p.cfg.NetworkPolicy.Enabled {
+		labels[componentLabel] = sandboxComponent
+	}
 	pod := map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Pod",
 		"metadata": map[string]any{
-			"name": name,
-			"labels": map[string]any{
-				"app.kubernetes.io/managed-by": "sandbox-center",
-				"sandbox-center/id":            sb.ID,
-			},
+			"name":   name,
+			"labels": labels,
 		},
 		"spec": map[string]any{
 			"restartPolicy":                "Never",
@@ -269,7 +282,7 @@ func (p *Provider) podManifest(sb Sandbox, admission admissionRequest) map[strin
 		spec["volumes"] = append(spec["volumes"].([]any), checkpointVolume(p.cfg.Checkpoints, "Directory"))
 	}
 	if sb.BrowserEnabled {
-		pod["metadata"].(map[string]any)["labels"].(map[string]any)["sandbox-center/browser"] = "true"
+		pod["metadata"].(map[string]any)["labels"].(map[string]any)[browserLabel] = "true"
 		spec := pod["spec"].(map[string]any)
 		guard := spec["containers"].([]any)[0].(map[string]any)
 		guard["image"] = sb.RuntimeImage
@@ -433,6 +446,9 @@ func (p *Provider) Provision(
 	configured.cfg.Checkpoints = checkpoints
 	manifest, err := json.Marshal(configured.podManifest(sb, admission))
 	if err != nil {
+		return "", err
+	}
+	if err := p.ensureNetworkPoliciesForProvision(ctx); err != nil {
 		return "", err
 	}
 	out, err := p.kubectl(ctx, manifest, "apply", "-f", "-", "-o", "json")

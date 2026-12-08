@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -185,6 +186,56 @@ type SandboxConfig struct {
 	CheckpointStorePVC             string
 	WorkspaceStorageClass          string
 	WorkspaceAccessMode            string
+	NetworkPolicy                  SandboxNetworkPolicyConfig
+}
+
+type SandboxNetworkPolicyConfig struct {
+	Enabled         bool
+	DNS             SandboxNetworkPolicyDNSConfig
+	BrowserProxy    SandboxNetworkPolicyBrowserProxyConfig
+	AllowedServices []SandboxNetworkPolicyAllowedService
+	AllowedCIDRs    []SandboxNetworkPolicyAllowedCIDR
+}
+
+type SandboxNetworkPolicyDNSConfig struct {
+	Enabled     bool
+	Namespace   string
+	PodLabels   []SandboxNetworkPolicyPodLabel
+	ServerCIDRs []string
+}
+
+type SandboxNetworkPolicyBrowserProxyConfig struct {
+	Namespace string
+	PodLabels []SandboxNetworkPolicyPodLabel
+	CIDRs     []string
+	Port      int
+}
+
+type SandboxNetworkPolicyAllowedService struct {
+	Namespace string
+	PodLabels []SandboxNetworkPolicyPodLabel
+	Port      int
+	Protocol  string
+}
+
+// SandboxNetworkPolicyPodLabel stores the key as a value because the
+// framework lowercases configuration map keys.
+type SandboxNetworkPolicyPodLabel struct {
+	Key   string
+	Value string
+}
+
+type SandboxNetworkPolicyAllowedCIDR struct {
+	CIDR     string
+	Except   []string
+	Ports    []SandboxNetworkPolicyPort
+	Port     *int
+	Protocol *string
+}
+
+type SandboxNetworkPolicyPort struct {
+	Port     int
+	Protocol string
 }
 
 type BrowserConfig struct {
@@ -201,7 +252,22 @@ func Load(path string) (Service, error) {
 	if err := snapshot.Unmarshal(&cfg); err != nil {
 		return cfg, err
 	}
-	return cfg, cfg.ValidateDatabase()
+	if err := cfg.ValidateDatabase(); err != nil {
+		return cfg, err
+	}
+	return cfg, cfg.ValidateSandboxNetworkPolicy()
+}
+
+func (cfg Service) ValidateSandboxNetworkPolicy() error {
+	for i, cidr := range cfg.Sandbox.NetworkPolicy.AllowedCIDRs {
+		if cidr.Port != nil || cidr.Protocol != nil {
+			return fmt.Errorf(
+				"Sandbox.NetworkPolicy.AllowedCIDRs[%d]: singular Port/Protocol is not supported; use Ports",
+				i,
+			)
+		}
+	}
+	return nil
 }
 
 func (cfg Service) ValidateDatabase() error {

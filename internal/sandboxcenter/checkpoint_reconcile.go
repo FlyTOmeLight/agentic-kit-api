@@ -202,6 +202,9 @@ func (p *Provider) createCheckpointPod(ctx context.Context, pod map[string]any) 
 	if err != nil {
 		return err
 	}
+	if err := p.EnsureDefaultDenyNetworkPolicy(ctx); err != nil {
+		return err
+	}
 	if _, err := p.kubectl(ctx, manifest, "create", "-f", "-"); err != nil {
 		return err
 	}

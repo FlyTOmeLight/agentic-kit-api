@@ -68,6 +68,31 @@ CheckpointStorePVC = "${env:SANDBOX_CHECKPOINT_STORE_PVC:}"
 WorkspaceStorageClass = "${env:SANDBOX_WORKSPACE_STORAGE_CLASS:}"
 WorkspaceAccessMode = "${env:SANDBOX_WORKSPACE_ACCESS_MODE:ReadWriteOnce}"
 
+# [Sandbox.NetworkPolicy]
+# Enabled = false
+#
+# [Sandbox.NetworkPolicy.DNS]
+# Enabled = true
+# Namespace = "kube-system"
+# PodLabels = [{ Key = "k8s-app", Value = "kube-dns" }]
+# ServerCIDRs = ["169.254.20.10/32"]
+#
+# [Sandbox.NetworkPolicy.BrowserProxy]
+# Namespace = "sandbox-egress"
+# PodLabels = [{ Key = "app.kubernetes.io/name", Value = "browser-egress-proxy" }]
+# Port = 8080
+#
+# [[Sandbox.NetworkPolicy.AllowedServices]]
+# Namespace = "sandbox-services"
+# PodLabels = [{ Key = "app.kubernetes.io/name", Value = "package-mirror" }]
+# Port = 443
+# Protocol = "TCP"
+#
+# [[Sandbox.NetworkPolicy.AllowedCIDRs]]
+# CIDR = "192.0.2.0/24"
+# Except = ["192.0.2.128/25"]
+# Ports = [{ Port = 443, Protocol = "TCP" }]
+
 [Callback]
 # Enabling requires SigningSecret and both nonempty allowlists.
 Enabled = false

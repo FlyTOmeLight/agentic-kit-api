@@ -4,6 +4,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 
@@ -15,6 +16,7 @@ import (
 
 	appmemory "github.com/FlyTOmeLight/agentic-kit-api/internal/app/memory"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/client"
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/config"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/sandboxcenter"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
@@ -39,6 +41,7 @@ type API struct {
 	stopped            bool
 	store              *durable.Store
 	redis              frameworkredis.Redis
+	sandboxProvider    *sandboxcenter.Provider
 	reconciler         *sandboxcenter.Reconciler
 	cancel             context.CancelFunc
 	done               chan struct{}
@@ -156,6 +159,10 @@ func NewWithSandbox(
 	sandboxStore := sandboxcenter.NewStore(db).WithBrowserEnabled(cfg.Browser.Enabled)
 	var provider *sandboxcenter.Provider
 	if cfg.Sandbox.K8sContext != "" {
+		networkPolicy, err := sandboxNetworkPolicy(cfg.Sandbox.NetworkPolicy)
+		if err != nil {
+			return nil, err
+		}
 		provider, err = sandboxcenter.NewProvider(sandboxcenter.K8sConfig{
 			Context:                        cfg.Sandbox.K8sContext,
 			Namespace:                      cfg.Sandbox.K8sNamespace,
@@ -170,10 +177,12 @@ func NewWithSandbox(
 			RuntimeClassName:               cfg.Sandbox.RuntimeClassName,
 			WorkspaceStorageClass:          cfg.Sandbox.WorkspaceStorageClass,
 			WorkspaceAccessMode:            cfg.Sandbox.WorkspaceAccessMode,
+			NetworkPolicy:                  networkPolicy,
 		})
 		if err != nil {
 			return nil, err
 		}
+		a.sandboxProvider = provider
 		a.reconciler = sandboxcenter.NewReconciler(
 			sandboxStore,
 			provider,
@@ -206,6 +215,76 @@ func NewWithSandbox(
 	return a, nil
 }
 
+func sandboxNetworkPolicy(cfg config.SandboxNetworkPolicyConfig) (sandboxcenter.NetworkPolicyConfig, error) {
+	if !cfg.Enabled {
+		return sandboxcenter.NetworkPolicyConfig{}, nil
+	}
+	dnsLabels, err := sandboxNetworkPolicyLabels(cfg.DNS.PodLabels)
+	if err != nil {
+		return sandboxcenter.NetworkPolicyConfig{}, fmt.Errorf("Sandbox.NetworkPolicy.DNS: %w", err)
+	}
+	proxyLabels, err := sandboxNetworkPolicyLabels(cfg.BrowserProxy.PodLabels)
+	if err != nil {
+		return sandboxcenter.NetworkPolicyConfig{}, fmt.Errorf("Sandbox.NetworkPolicy.BrowserProxy: %w", err)
+	}
+	policy := sandboxcenter.NetworkPolicyConfig{
+		Enabled: true,
+		DNS: sandboxcenter.NetworkPolicyDNSConfig{
+			Enabled:     cfg.DNS.Enabled,
+			Namespace:   cfg.DNS.Namespace,
+			PodLabels:   dnsLabels,
+			ServerCIDRs: cfg.DNS.ServerCIDRs,
+		},
+		BrowserProxy: sandboxcenter.NetworkPolicyBrowserProxyConfig{
+			Namespace: cfg.BrowserProxy.Namespace, PodLabels: proxyLabels, CIDRs: cfg.BrowserProxy.CIDRs,
+			Port: cfg.BrowserProxy.Port,
+		},
+	}
+	for i, service := range cfg.AllowedServices {
+		labels, err := sandboxNetworkPolicyLabels(service.PodLabels)
+		if err != nil {
+			return sandboxcenter.NetworkPolicyConfig{}, fmt.Errorf(
+				"Sandbox.NetworkPolicy.AllowedServices[%d]: %w",
+				i,
+				err,
+			)
+		}
+		policy.AllowedServices = append(policy.AllowedServices, sandboxcenter.NetworkPolicyAllowedService{
+			Namespace: service.Namespace, PodLabels: labels, Port: service.Port, Protocol: service.Protocol,
+		})
+	}
+	for i, cidr := range cfg.AllowedCIDRs {
+		if cidr.Port != nil || cidr.Protocol != nil {
+			return sandboxcenter.NetworkPolicyConfig{}, fmt.Errorf(
+				"%w: Sandbox.NetworkPolicy.AllowedCIDRs[%d]: singular Port/Protocol is not supported; use Ports",
+				sandboxcenter.ErrInvalidInput,
+				i,
+			)
+		}
+		block := sandboxcenter.NetworkPolicyAllowedCIDR{CIDR: cidr.CIDR, Except: cidr.Except}
+		for _, port := range cidr.Ports {
+			block.Ports = append(block.Ports, sandboxcenter.NetworkPolicyPort(port))
+		}
+		policy.AllowedCIDRs = append(policy.AllowedCIDRs, block)
+	}
+	return policy, nil
+}
+
+func sandboxNetworkPolicyLabels(entries []config.SandboxNetworkPolicyPodLabel) (map[string]string, error) {
+	labels := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if _, exists := labels[entry.Key]; exists {
+			return nil, fmt.Errorf(
+				"%w: duplicate pod label key %q",
+				sandboxcenter.ErrInvalidInput,
+				entry.Key,
+			)
+		}
+		labels[entry.Key] = entry.Value
+	}
+	return labels, nil
+}
+
 func (a *API) RegisterRoutes(router *core.RouterGroup) error {
 	a.routes.register(router)
 	return nil
@@ -217,6 +296,12 @@ func (a *API) Start(ctx context.Context) error {
 	}
 	if a.cancel != nil || a.stopped {
 		return errors.New("API has already started")
+	}
+	// The reconciler can create checkpoint pods for existing sandboxes before the first Provision.
+	if a.sandboxProvider != nil {
+		if err := a.sandboxProvider.EnsureNetworkPolicies(ctx); err != nil {
+			return err
+		}
 	}
 	ctx, a.cancel = context.WithCancel(ctx)
 	a.done = make(chan struct{})

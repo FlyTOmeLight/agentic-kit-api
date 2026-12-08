@@ -171,6 +171,9 @@ func (s *Service) saveCheckpoint(ctx context.Context, sandbox Sandbox, progress 
 		if err != nil {
 			return err
 		}
+		if err := s.provider.EnsureDefaultDenyNetworkPolicy(ctx); err != nil {
+			return err
+		}
 		created, err := s.provider.kubectl(ctx, manifest, "apply", "-f", "-", "-o", "json")
 		if err != nil {
 			return err
