@@ -6,8 +6,8 @@
 
 | 仓库 | 分支 / 引用 | 提交 SHA | 提交时间 | 备注 |
 | --- | --- | --- | --- | --- |
-| `agentic-kit-api` | `main` | `v0.17.0`+ | `2026-12-06` | 已完成 P0-1..P0-4、P1-5..P1-8 与 P2-10..P2-11（全链路 OTel 与队列指标、异常滞留态运维巡检与会话关键词筛选）；已修复 `TestOpsHTTP` 停机超时竞态 |
-| `agentic-kit-worker` | `main` | `v0.11.0` | `2026-12-07` | 已完成 P0-1..P0-4、P1-5、P1-7A/7B、P2-9（明确零消费模型重试）、P2-10（执行面全链路 OTel 与 7 项指标）与 P3-12（Sandbox 工作区原生 `glob`/`grep`，`ripgrep` 主路径 + Python 3 兜底） |
+| `agentic-kit-api` | `main` | `v0.18.0` | `2026-12-08` | 已完成 P0-1..P0-4、P1-5..P1-8、P2-10..P2-11 与 P3-13（Artifact 附件租约访问接口、Go SDK 与 `context-v4` 原生 PDF 投影） |
+| `agentic-kit-worker` | `main` | `v0.12.0` | `2026-12-08` | 已完成 P0-1..P0-4、P1-5、P1-7A/7B、P2-9（明确零消费模型重试）、P2-10（执行面全链路 OTel 与 7 项指标）、P3-12（Sandbox 原生 `glob`/`grep`）与 P3-13（Artifact 签名 URL/inline 带外直传、原生 PDF 隔离校验与全链路脱敏） |
 | `~/Code/agentic-kit` | `origin/release-v2.1.0` | `72bf8c94` | `2026-12-05 11:50:39 +0000` | 最新主线发布分支（与 `origin/master` `c796f141` 同步，含内置技能体系收敛、原生 PDF/MP4、GLM-OCR/图像理解、RunCompleted 落库、按模型 Token 吞吐指标与浏览器截图校验） |
 | `~/Code/agentic-kit` | `origin/dev-v2.1.0-xl` | `138428f9` | `2026-12-04 03:57:39 +0000` | 相对 `release-v2.1.0` 超前 9 个非合并提交，含 `3af76611`（Sandbox `ripgrep` 搜索，同 `origin/feat/filesystem-sandbox-ripgrep`）及多智能体/Claw 绑定统一 |
 
@@ -41,7 +41,7 @@
 | **上下文构建与压缩** | API 侧 `pkg/contextbuilder` 实现纯函数 `context-v4` 与 `cjk-weighted-v1`（裁 Memory、折叠历史工具链、删旧轮、预览与先成功再失败存根化、可选整轮淘汰与固定初始提问），支持首问多模态直传视觉 token 计量与独立于压缩游标的 `files` 会话文件索引块，快照以 `text` 存储并校验 SHA-256；配套 `worker` 统一装配模型输入、支持滚动分块摘要计费与 3 次失败熔断，且仅在 `BoundaryComplete` 推进会话水位 `compacted_through_seq`（[验证记录](verification.md#2026-11-23-上下文压缩-v4-与溢出自愈)） | Eino 中间件 `compression`（v2 重构版）：工具结果三档降级（`full` -> `preview` -> `stub`）后实时调用 LLM 生成九节结构化滚动摘要（拼接最多 20 条会话文件索引及关键块），兜底丢弃最旧轮次；支持模型上下文超限时按 0.7 倍收缩重试（`docs/agent-context-compression-design.md`） |
 | **记忆（Memory）体系** | **强治理显式记忆**：支持 `OwnerPrivate`、`ActorPrivate`、`ActorProject` 及受众隔离，每次项目读取/写入/召回实时校验 Forge 权限，显式 `Recall` 同事务词项召回，可选 `artifact-go` 归档与 30s Pending 恢复；`ProjectShared`、自动提炼与向量检索尚未实施（[Memory 设计](memory-design.md)） | **自动化个人记忆**：提供模型工具 `SaveUserMemory` 实时写入，后台 `usermemory.Curator` 每 24 小时调用 LLM 自动去重、消解冲突与剔除失效项（`internal/app/agent/usermemory/curator.go`）；另配 OpenSearch 跨会话历史消息检索工具 |
 | **技能（Skill）体系** | **通用按需 Skill 挂载协议（P1-5，已完成）**：不做技能市场与产品收藏夹，技能包版本与文件托管在 `artifact-go`（`type=agent-skill`）；API 提交期冻结版本与文件清单并注入 `skills` 目录摘要，提供受控租约读接口 `/internal/v1/worker/runs/{id}/skills/read`；Worker 注册只读 `load_skill` 工具按需拉取、`durable_step` 重放，并在压缩时提供 16 KiB `Exempt` 与 `skill` pin 自动降级保护 | **完整技能平台**：支持技能 zip 导入导出、收藏、市场技能与 13/14 个嵌入式内置技能包（`docx`/`pdf`/`pptx`/`xlsx`/`data-visualization`/`ui-ux-design`/`browser-playbook`/`chrome-devtools-cli` 等），通过 Eino skill middleware 注入提示词与沙箱 |
-| **工具与外部资源生态** | 支持通用 **HTTP POST 工具**、**标准 Streamable HTTP MCP 协议**（配置驱动策略、`durable_step` 保护、凭据白名单）、**Filesystem（AIO/Sandbox）** 工具集与**类型化多模态附件 / Artifact 解析**，明确拒绝专有平台协议（[api.md](api.md)） | 内置丰富工具目录：文件读写编排、产物自动上传 S3、澄清提问、计划清单、会话搜索、自动化管理、Prism 知识库/多源数据库查询/本体/词库工具、AppForge MCP 与 OpenAPI 插件绑定 |
+| **工具与外部资源生态** | 支持通用 **HTTP POST 工具**、**标准 Streamable HTTP MCP 协议**（配置驱动策略、`durable_step` 保护、凭据白名单）、**Filesystem（AIO/Sandbox）** 工具集与**类型化多模态附件 / Artifact 租约直传及原生 PDF 隔离输入**，明确拒绝专有平台协议（[api.md](api.md)） | 内置丰富工具目录：文件读写编排、产物自动上传 S3、澄清提问、计划清单、会话搜索、自动化管理、Prism 知识库/多源数据库查询/本体/词库工具、AppForge MCP 与 OpenAPI 插件绑定 |
 | **沙箱与浏览器能力** | 自研 K8s `sandboxcenter`：零特权 `Guard` Pod（UDS 控制、命令回执去重 `OutcomeUnknown`）+ **JuiceFS RWX 与 LayerFS 跨 Run 增量保存、独立 `Verifier` 校验与 `initContainer` 原子恢复**（[LayerFS 保存与恢复](sandbox-center/layerfs-save-verification.md)）+ **会话级 Idle TTL 热复用** + **Sandbox 原生 `glob`/`grep`**（`ripgrep` 主路径 + Python 3 兜底、`O_NOFOLLOW` `dir_fd` 锚定、50 MiB/384 KiB 护栏）+ **默认关闭的受限浏览器工具集**（受控出口代理防 SSRF、UID `65533` 隔离、独立截图挂载点 `/workspace/.browser-screenshots`） | 自研 K8s `sandboxmanager` + AIO SDK：支持实例池复用（`ReuseKey`）、显式唤醒/重启、同步/异步长命令（最长 24h）、S3 路径双向映射、公共只读卷、NetworkPolicy（含 DNS 5353 与 `AllowedServices` 白名单）、`dev-v2.1.0-xl` 新增 Sandbox `ripgrep` 搜索，以及内置 **Playwright 沙箱浏览器中间件**（含本地 `file://` 访问、内网拦截与截图落盘非空校验） |
 | **外部渠道与辅助场景** | **明确不做**（无 IM 渠道、无 Cron 调度、无写作模板） | 内置 **飞书、钉钉、企业微信、蓝信、Claw** 渠道连接器与事件总线（`internal/app/channel`、`internal/pkg/channel`）；内置定时自动化任务（`automation`）；内置写作助手（`WritingAgents`） |
 | **计费治理与可观测性** | **严格计费闭环 + 跨进程 OTel/Prometheus 护栏**：API 提交期冻结单价快照，`durable_usage` 按 `(run_id, turn, call)` 幂等记账，派发中崩溃触发 `InflightModel` 未知消费阻断（`Blocked`）与人工审计 `Unblock`（[pkg/durable/usage.go](../pkg/durable/usage.go)）；P2-10 已打通跨 API-DB-Worker-Outbox-SSE 全链路 `traceparent` 与队列/执行/重试低基数指标，P2-11 提供只读滞留态巡检；按模型 Token 吞吐量指标与 Grafana 模板尚待补齐 | 侧重可观测与运营统计：集成 OpenTelemetry（Trace/Metric/Log）、CozeLoop 链路追踪（已统一 Run TraceID）、按模型名称统计的全局 Token 吞吐量指标（`agentic_kit.model.token.count`）与 Grafana 看板模板、Run 级 Token/缓存命中统计日志、专家使用量统计与 `service-monitor` 上报；无 USD 账本与未知消费熔断 |
@@ -102,7 +102,7 @@
   3. **架构解耦干净且安全边界明确**：零垂直场景耦合，Forge 租户/项目权限、Memory 受众隔离、Callback HMAC 验签与 LayerFS 内容寻址校验边界清晰，Go SDK 纯净易复用。
 * **局限**：
   1. **产品层开箱能力较少**：不内置工作流图引擎、技能包市场、RAG 知识库接入、专有 OCR/图像理解工具与 IM 机器人渠道（通用受限浏览器工具默认关闭，需按需配置启用），业务方需在外部应用层自行组装。
-  2. **P0、P1、P2 及 P3-12 已落地，其余两项内核原语待推进**：P2 已覆盖明确零消费模型重试、全链路 OTel 与队列/执行指标、异常滞留态运维巡检和会话筛选，P3-12 已在 Worker `v0.11.0` 落地 Sandbox 原生 `glob`/`grep`。子 Run 的 Sandbox 写入按契约不回流父工作区；Artifact 视觉附件签名 URL 直传与原生 PDF 输入（P3-13），以及按模型维度的 Token 吞吐量指标/Grafana 模板（P3-14）为剩余 P3 待补齐项。
+  2. **P0、P1、P2 及 P3-12、P3-13 已落地，仅余 1 项内核原语待推进**：P2 已覆盖明确零消费模型重试、全链路 OTel 与队列/执行指标、异常滞留态运维巡检和会话筛选，P3-12 已在 Worker `v0.11.0` 落地 Sandbox 原生 `glob`/`grep`，P3-13 已在 API `v0.18.0` + Worker `v0.12.0` 落地 Artifact 签名 URL/inline 带外直传与原生 PDF 隔离输入。子 Run 的 Sandbox 写入按契约不回流父工作区；按模型维度的 Token 吞吐量指标/Grafana 模板（P3-14）为剩余 P3 待补齐项。
   3. **运行期外部依赖门槛较高**：完整运行依赖 `artifact-go` 与 `forge-tenant-api`，生产级跨节点沙箱保存恢复需配置 JuiceFS `ReadWriteMany` 存储类。
 
 ### `~/Code/agentic-kit`（`origin/dev-v2.0.0` / `origin/dev-2.0.0`）
@@ -139,7 +139,7 @@
 | **P2** | 10 | 跨 API-DB-Worker 全链路 OpenTelemetry 与队列指标 | API + Worker | `已完成` | 双仓落地共享 `pkg/telemetry`（仅注册 `TraceContext` 防公网 `baggage` 穿透、专用 `TELEMETRY_*` 环境变量、禁用态零侵入）、`durable_run.trace_parent`（`json:"-"` 不外泄，覆盖 `Submit`/`SpawnChild`/`QueueGoalIteration`/`ClaimOutboxWithTrace`/SSE Link 与 Worker 执行/模型/摘要/工具/Goal/出站 HTTP 全链路，OTLP 错误全脱敏）及低基数 Prometheus 指标（API 队列深度/Outbox 积压与发布/LayerFS 保存耗时 + Worker Claim/Renew/并发/Run 结果/零消费重试）与存量库迁移指南 [observability-upgrade.md](observability-upgrade.md) |
 | **P2** | 11 | 异常滞留态（`Blocked` / `SaveBlocked` / `Pending`）巡检与会话检索 | API + SDK | `已完成` | 独立服务白名单、脱敏分页与 PostgreSQL 部分索引。会话标题支持字面子串搜索。见 [接口契约](api.md#异常滞留态运维巡检)与[索引升级](ops-inspection-upgrade.md)。 |
 | **P3** | 12 | Sandbox 工作区原生 `glob` / `grep`（`ripgrep`）检索工具 | Worker | `已完成` | `agentic-kit-worker v0.11.0`（Chart `0.11.0`）落地 `GlobInfo`/`GrepRaw`：`ripgrep` 非 JSON 流式主路径 + 内置 Python 3 标准库兜底、`O_NOFOLLOW` `dir_fd`/`fchdir` 隔离防工作区及父级符号链接逃逸与 TOCTOU、单文件快照管道与目录模式 `--max-filesize` 50 MiB 上限、384 KiB 输出预算（Guard 请求体 ~8.7 KiB < 14 KiB）、200/100 跨文件上限、整文件 NUL 二进制跳过、真 `Glob ∩ FileType` 交集、迭代 O(1)-FD 目录遍历与 `*InputError` 自纠反馈；API 零改动 |
-| **P3** | 13 | 多模态附件补完：Artifact 签名 URL 直传与原生 PDF 输入 | API + Worker | `待实施` | 补齐私有 Artifact 视觉/多模态附件的短期签名 URL 透传（避免仅限公网 `https://`），并参考上游 `9d1dd844`/`01cd32be` 将 `AttachmentDocument`（PDF）原生输入与媒体校验纳入 Worker 渲染链（不引入专有 OCR 工具） |
+| **P3** | 13 | 多模态附件补完：Artifact 签名 URL 直传与原生 PDF 输入 | API + Worker + SDK | `已完成` | API `v0.18.0`（Chart `0.15.0`）+ Worker `v0.12.0`（Chart `0.12.0`）双仓落地：API 新增租约受控接口 `POST /internal/v1/worker/runs/{id}/attachments/access`（短生命周期 STS 预签名 URL 与 20 MiB inline 字节、按文件魔数嗅探校验、私密 query 拦截）与 `context-v4` `document`（PDF）投影及 Go SDK；Worker 新增默认关闭的 `[Attachments]` 策略与可信 HTTPS Origin 白名单、两阶段物化与 64 MiB 进程/40 MiB 单轮内存护栏、`--internal-validate-pdf` 隔离进程校验（`gopdf`）、Eino `RequestPayloadModifier` 带外零拷贝注入及响应/流式/错误体全链路凭据脱敏与重定向封堵 |
 | **P3** | 14 | 按模型维度的 Token 吞吐量指标与 Grafana / 告警模板 | API + Worker + Docs | `待实施` | 参考上游 `d921497a`，在 Worker 补齐按 `model`（低基数受控配置名）与 `token_type`（`input`/`cached_input`/`output`）统计的 Prometheus Counter，并沉淀覆盖 P2-10 指标与 P2-11 滞留巡检的 Grafana 看板及告警规则模板 |
 
 ### 各项落地方向
@@ -160,7 +160,7 @@
   11. **异常滞留态运维巡检与会话筛选（`P2-11`，已完成）**。独立 Ops 服务白名单保护 `Blocked` Run、`SaveBlocked` 沙箱和滞留 Memory 回执的只读巡检。接口按数据库时间锚点与 ID 分页，返回脱敏投影。`GET /v1/sessions` 与 Go SDK 支持标题关键词筛选，保留租户、项目与 owner 隔离。见 [HTTP 契约](api.md#异常滞留态运维巡检)与[索引升级指南](ops-inspection-upgrade.md)。
 * **P3（2026-12-06 增量对比后排入的通用内核补强候选）**
   12. **Sandbox 工作区原生 `glob` / `grep`（`P3-12`，已完成）**：已在 `agentic-kit-worker v0.11.0` 的 `internal/adapters/sandbox` 实现 `GlobInfo` 与 `GrepRaw`，主路径走非 JSON 流式 `rg`（消除 `submatches` 内存放大），沙箱镜像缺少 `rg` 时自动切入同契约纯 Python 3 标准库兜底；通过逐段 `O_NOFOLLOW` `dir_fd` + `fchdir` 消除工作区/父级链接逃逸与 TOCTOU，落实单文件 50 MiB 快照与目录 `--max-filesize`、384 KiB 输出预算与 zlib 压缩嵌入脚本（Guard 请求体 ~8.7 KiB < 14 KiB）、200 路径 / 100 匹配全局上限、整文件 NUL 二进制跳过、真 `Glob ∩ FileType` 交集与迭代 O(1)-FD 目录遍历，复用 `durable.ReadOnly` 重放与 `*InputError` 模型自纠反馈；API 零代码改动。
-  13. **多模态附件补完（`P3-13`，待实施）**：打通 `artifact-go` 短期签名下载 URL 向视觉/多模态模型的安全透传（确保签名凭据不泄漏进错误日志或快照），并在 Worker `UserInputMultiContent` 渲染链补齐 `AttachmentDocument`（原生 PDF）与媒体头校验，保持拒绝专有 OCR/S3 耦合。
+  13. **多模态附件补完（`P3-13`，已完成）**：已在 `agentic-kit-api v0.18.0` 与 `agentic-kit-worker v0.12.0` 双仓落地。API 侧新增租约受控的 `POST /internal/v1/worker/runs/{id}/attachments/access`（支持 `auto`/`inline` 交付、STS 短生命周期预签名与文件头魔数/容器校验、拦截带私密令牌的公网 URL）、`context-v4` 原生 `document`（PDF）投影与预算计量及 Go SDK；Worker 侧新增默认关闭的 `[Attachments]` 配置与严格 HTTPS `TrustedModelOrigins` 白名单、两阶段物化与单次重派刷新、64 MiB 进程信号量 / 40 MiB 单轮编码前上限护栏、`--internal-validate-pdf` 隔离进程 `gopdf` 校验（页数/加密/96 MiB 堆看门狗，兼容 `FROM scratch`）、Eino `RequestPayloadModifier` 带外零拷贝注入（不落库、不进 Checkpoint/摘要）以及非流式/流式/错误体/HTTP 200 错误帧全链路脱敏与严格同 Origin 重定向拦截，保持零专有 OCR/S3 耦合。
   14. **模型 Token 吞吐量指标与运维看板模板（`P3-14`，待实施）**：在 Worker 现有 7 项 Prometheus 指标基础上补齐按配置模型名统计的 Token 吞吐 Counter（防高基数），并在仓库内沉淀覆盖 API 队列/Outbox/LayerFS、Worker 消费/重试/Token 以及 P2-11 滞留巡检的 Grafana Dashboard JSON 与 Prometheus 告警规则样例。
 
 ### 明确不纳入补齐清单的项（保留在外部场景层）
@@ -199,6 +199,8 @@
 4. **回填基线与记录**：更新文首“当前对比基线”表的分支、提交 SHA 与对比日期，并在下方“历史对比记录”顶部按日期倒序追加一条新记录。
 
 ### 历史对比记录
+
+* **2026-12-08 P3-13（Artifact 签名 URL 直传与原生 PDF 输入）双仓落地**：`agentic-kit-api v0.18.0`（Chart `0.15.0`）落地租约受控附件访问接口 `/internal/v1/worker/runs/{id}/attachments/access`、文件魔数/媒体容器校验、私密令牌 URL 拦截、`context-v4` 原生 PDF 投影及 Go SDK；`agentic-kit-worker v0.12.0`（Chart `0.12.0`）落地默认关闭的 `[Attachments]` 策略与可信模型 Origin 白名单、两阶段物化与 64 MiB/40 MiB 内存预算、`--internal-validate-pdf` 隔离进程 PDF 校验（`gopdf`）、带外零拷贝注入、全链路凭据脱敏与重定向封堵。下一项推进 P3-14（按模型 Token 吞吐量指标与 Grafana/告警模板）。
 
 * **2026-12-07 P3-12（Sandbox 工作区原生 `glob`/`grep`）落地**：`agentic-kit-worker v0.11.0`（Chart `0.11.0`）实现 Sandbox `GlobInfo`/`GrepRaw`（`ripgrep` 非 JSON 流式主路径 + 纯 Python 3 兜底、`O_NOFOLLOW` `dir_fd` 隔离、50 MiB/384 KiB/Guard 16 KiB 护栏、200/100 上限与 Eino `durable_step` 重放集成），`agentic-kit-api` 零代码改动。下一项推进 P3-13（Artifact 签名 URL 直传与原生 PDF 输入）。
 
