@@ -6,12 +6,11 @@
 
 | 仓库 | 分支 / 引用 | 提交 SHA | 提交时间 | 备注 |
 | --- | --- | --- | --- | --- |
-| `agentic-kit-api` | `main` | `v0.18.0`+ | `2026-12-08` | 已完成 P0-1..P0-4、P1-5..P1-8、P2-10..P2-11、P3-13（Artifact 附件租约访问接口、Go SDK 与 `context-v4` 原生 PDF 投影）与 P3-14（全量 18 项指标 Grafana 看板 JSON、13 条 Prometheus 告警规则与观测指南） |
-| `agentic-kit-worker` | `main` | `v0.13.0` | `2026-12-08` | 已完成 P0-1..P0-4、P1-5、P1-7A/7B、P2-9（明确零消费模型重试）、P2-10（执行面全链路 OTel 与 7 项指标）、P3-12（Sandbox 原生 `glob`/`grep`）、P3-13（Artifact 签名 URL/inline 带外直传与原生 PDF 隔离校验）与 P3-14（按模型 Token 吞吐量 Counter、防高基数 `[Metrics]` 与告警 0 值预置） |
-| `~/Code/agentic-kit` | `origin/release-v2.1.0` | `72bf8c94` | `2026-12-05 11:50:39 +0000` | 最新主线发布分支（与 `origin/master` `c796f141` 同步，含内置技能体系收敛、原生 PDF/MP4、GLM-OCR/图像理解、RunCompleted 落库、按模型 Token 吞吐指标与浏览器截图校验） |
-| `~/Code/agentic-kit` | `origin/dev-v2.1.0-xl` | `138428f9` | `2026-12-04 03:57:39 +0000` | 相对 `release-v2.1.0` 超前 9 个非合并提交，含 `3af76611`（Sandbox `ripgrep` 搜索，同 `origin/feat/filesystem-sandbox-ripgrep`）及多智能体/Claw 绑定统一 |
+| `agentic-kit-api` | `main` | `3186cf1`（`v0.18.0`+ / Chart `0.15.1`） | `2026-12-08` | 已完成 P0–P3 共 14 项，并补充双仓 Helm 监控模板（`064fb79`）、Sandbox 多租户 K8s `NetworkPolicy` 隔离（`51e99bd`）与 Go SDK `RunEventReader` + 端到端 Reference Demo（`3186cf1`） |
+| `agentic-kit-worker` | `main` | `7c9bbf9`（`v0.13.0` / Chart `0.13.1`） | `2026-12-08` | 已完成 P0-1..P0-4、P1-5、P1-7A/7B、P2-9、P2-10、P3-12、P3-13、P3-14，并落地 Helm `Service`/`ServiceMonitor`/`PrometheusRule` 模板及告警规则漂移测试 |
+| `~/Code/agentic-kit` | `origin/release-v2.1.0` | `ba08882f` | `2026-12-08 10:29:04 +0000` | 最新主线发布分支（相对上次基线 `72bf8c94` 新增 16 个非合并提交，已合入 `dev-v2.1.0-xl` 的 Sandbox `ripgrep` 搜索、Claw/多智能体工作流工具与资源绑定统一、技能个人/组织 `scope` 隔离，以及 `64a72036` 会话回查提示词/上下文分块标记与 OpenSearch 历史检索摘要） |
 
-最近对比日期：`2026-12-06`（说明：`~/Code/agentic-kit` 本地工作区仍停留在 `release-v1.5.2` `c714dd3f`，已只读 `fetch origin` 刷新远端引用，以 `origin/release-v2.1.0` `72bf8c94` 及 `origin/dev-v2.1.0-xl` `138428f9` 相对上次基线 `c9ecfe80` 的增量为准，排除 `proj-*` 定制分支与评测分支专用裁剪）。
+最近对比日期：`2026-12-08`（说明：`~/Code/agentic-kit` 本地工作区未改动，保持只读核对远端引用；本次以 `origin/release-v2.1.0` `ba08882f` 相对上次基线 `72bf8c94` 的 16 个非合并提交增量为准，并顺带核对了同期活跃分支 `origin/dev-v2.1.0-zyh` `b31afc9c` 的能力页资源列表统一改动，排除 `proj-*` 定制分支与评测分支专用裁剪）。
 
 ---
 
@@ -31,7 +30,7 @@
 | 对比维度 | 当前仓库 `agentic-kit-api`（`main`，含配套 `worker`） | `~/Code/agentic-kit`（`origin/dev-v2.0.0` / `origin/dev-2.0.0`） |
 | --- | --- | --- |
 | **架构形态** | **控制面 / 执行面物理分离**：API 负责鉴权、资产、提交、事件回放与沙箱控制；独立 `worker` 轮询 PostgreSQL 领取任务，可独立扩缩容（[README](../README.md)） | **单体一体化运行时**：API 与 Eino 对话/工作流执行同进程运行（另有可选独立入口 `cmd/automation-worker` 执行定时自动化任务） |
-| **接口风格与规模** | 标准 RESTful（`/v1/*`、`/internal/v1/*`），共 36 条控制面与业务路由（[service/routes.go](../service/routes.go)），配零框架依赖 SDK `sdk/go/agenticv1` | RPC 风格内部接口（`POST /agentickit/internal/v1/<Action>`），90+ 条路由（`internal/app/{agent,workflow,skill,channel,sandboxmanager}`），配 `sdk/go/agentickitv1` 与 `internalsdk` |
+| **接口风格与规模** | 标准 RESTful（`/v1/*`、`/internal/v1/*`），控制面与业务路由集中在 [service/routes.go](../service/routes.go)，配零框架依赖 SDK `sdk/go/agenticv1`（含 `RunEventReader` SSE 解码器与 [examples/sdk-reference](../examples/sdk-reference/README.md) 端到端参考示例） | RPC 风格内部接口（`POST /agentickit/internal/v1/<Action>`），90+ 条路由（`internal/app/{agent,workflow,skill,channel,sandboxmanager}`），配 `sdk/go/agentickitv1` 与 `internalsdk` |
 | **多租户与鉴权** | 接入 `forge-tenant-api v0.13.0`：强制 `x-forge-tenant-id`、内部服务传播白名单、沙箱/回调独立服务鉴权、项目级实时读写鉴权（[布局与依赖约束](layout.md#http-与业务职责)） | 接入内部 `auth-center` 中间件与 `internal/pkg/authapikey`，绑定内部平台用户、组织（Org）与项目（ProjectID）模型 |
 | **Agent 资产与版本** | 本地 `agent` 表存草稿与乐观锁 `revision`；发布正文存入外部 `artifact-go`（`protected=true` 不可变版本），Run 提交时冻结配置快照（[资产与 artifact 设计](agent-asset-artifact-design.md)） | 本地数据库表维护 Agent 基础信息、CoreFile（Agents/Identity/Soul 三合一）、模型配置、草稿与发布态配置 |
 | **进程崩溃与容灾** | **跨进程无损接管**：DB 租约 + `epoch` 隔离僵尸写入 + Eino 原生 checkpoint + `durable_step` 幂等重放/副作用拦截（[恢复设计](design.md)） | **孤儿回收置失败**：后台 `runreaper` 扫描重启遗留的 `Running`/`Created` Run，结合 DB 消息活动防误杀后统一收口为 `Failed`（`service/service.go`） |
@@ -39,12 +38,12 @@
 | **任务编排上限** | 单 Agent ReAct + **双模式 Sub-Agent（`subAgents` 专职子代理冻结 + `selfDelegate` 动态委派，1 层深度、单事务 `SpawnChildAndAwait`）** + **长程 Goal 状态机**（自动验收、预算控制、`StallMark` 死循环熔断、运行中 `Steer` 纠偏）+ 外部 HMAC `Callback`（[api.md](api.md)） | 单 Agent ReAct + **Multi-Agent 多智能体编排**（主从成员管理、`calledAgentID` 召唤专家、共享沙箱与写权限收窄）+ **对话分支 Fork** + 会话级 `PlanList` |
 | **可视化工作流引擎** | **明确不做**（交由上层场景应用实现，见 [框架重构设计](refactoring-design.md#31-场景与通用能力的边界)） | **内置完整 `compose` 图引擎**：支持 LLM、Agent、子工作流、循环（Break/Continue）、批处理、意图识别、Text2SQL、DB 查询、知识库、本体（Ontology）、图表、代码沙箱与断点续传 |
 | **上下文构建与压缩** | API 侧 `pkg/contextbuilder` 实现纯函数 `context-v4` 与 `cjk-weighted-v1`（裁 Memory、折叠历史工具链、删旧轮、预览与先成功再失败存根化、可选整轮淘汰与固定初始提问），支持首问多模态直传视觉 token 计量与独立于压缩游标的 `files` 会话文件索引块，快照以 `text` 存储并校验 SHA-256；配套 `worker` 统一装配模型输入、支持滚动分块摘要计费与 3 次失败熔断，且仅在 `BoundaryComplete` 推进会话水位 `compacted_through_seq`（[验证记录](verification.md#2026-11-23-上下文压缩-v4-与溢出自愈)） | Eino 中间件 `compression`（v2 重构版）：工具结果三档降级（`full` -> `preview` -> `stub`）后实时调用 LLM 生成九节结构化滚动摘要（拼接最多 20 条会话文件索引及关键块），兜底丢弃最旧轮次；支持模型上下文超限时按 0.7 倍收缩重试（`docs/agent-context-compression-design.md`） |
-| **记忆（Memory）体系** | **强治理显式记忆**：支持 `OwnerPrivate`、`ActorPrivate`、`ActorProject` 及受众隔离，每次项目读取/写入/召回实时校验 Forge 权限，显式 `Recall` 同事务词项召回，可选 `artifact-go` 归档与 30s Pending 恢复；`ProjectShared`、自动提炼与向量检索尚未实施（[Memory 设计](memory-design.md)） | **自动化个人记忆**：提供模型工具 `SaveUserMemory` 实时写入，后台 `usermemory.Curator` 每 24 小时调用 LLM 自动去重、消解冲突与剔除失效项（`internal/app/agent/usermemory/curator.go`）；另配 OpenSearch 跨会话历史消息检索工具 |
+| **记忆（Memory）体系** | **强治理显式与受控提议记忆**：支持 `OwnerPrivate`、`ActorPrivate`、`ActorProject` 与 `ProjectShared` 多级受众隔离，每次项目读取/写入/召回实时校验 Forge 权限，支持受控 Memory Proposal 审批工作流（`ProjectShared` 强制人工审批）、PostgreSQL 原生 FTS + CJK/词法 RRF 混合召回（`exact`/`hybrid`）与 `artifact-go` 不可变版本归档；向量检索与后台自动提炼暂不默认引入（[Memory 设计](memory-design.md)） | **自动化个人记忆**：提供模型工具 `SaveUserMemory` 实时写入，后台 `usermemory.Curator` 每 24 小时调用 LLM 自动去重、消解冲突与剔除失效项（`internal/app/agent/usermemory/curator.go`）；另配 OpenSearch 跨会话历史消息检索与主模型 Markdown 摘要工具 |
 | **技能（Skill）体系** | **通用按需 Skill 挂载协议（P1-5，已完成）**：不做技能市场与产品收藏夹，技能包版本与文件托管在 `artifact-go`（`type=agent-skill`）；API 提交期冻结版本与文件清单并注入 `skills` 目录摘要，提供受控租约读接口 `/internal/v1/worker/runs/{id}/skills/read`；Worker 注册只读 `load_skill` 工具按需拉取、`durable_step` 重放，并在压缩时提供 16 KiB `Exempt` 与 `skill` pin 自动降级保护 | **完整技能平台**：支持技能 zip 导入导出、收藏、市场技能与 13/14 个嵌入式内置技能包（`docx`/`pdf`/`pptx`/`xlsx`/`data-visualization`/`ui-ux-design`/`browser-playbook`/`chrome-devtools-cli` 等），通过 Eino skill middleware 注入提示词与沙箱 |
 | **工具与外部资源生态** | 支持通用 **HTTP POST 工具**、**标准 Streamable HTTP MCP 协议**（配置驱动策略、`durable_step` 保护、凭据白名单）、**Filesystem（AIO/Sandbox）** 工具集与**类型化多模态附件 / Artifact 租约直传及原生 PDF 隔离输入**，明确拒绝专有平台协议（[api.md](api.md)） | 内置丰富工具目录：文件读写编排、产物自动上传 S3、澄清提问、计划清单、会话搜索、自动化管理、Prism 知识库/多源数据库查询/本体/词库工具、AppForge MCP 与 OpenAPI 插件绑定 |
-| **沙箱与浏览器能力** | 自研 K8s `sandboxcenter`：零特权 `Guard` Pod（UDS 控制、命令回执去重 `OutcomeUnknown`）+ **JuiceFS RWX 与 LayerFS 跨 Run 增量保存、独立 `Verifier` 校验与 `initContainer` 原子恢复**（[LayerFS 保存与恢复](sandbox-center/layerfs-save-verification.md)）+ **会话级 Idle TTL 热复用** + **Sandbox 原生 `glob`/`grep`**（`ripgrep` 主路径 + Python 3 兜底、`O_NOFOLLOW` `dir_fd` 锚定、50 MiB/384 KiB 护栏）+ **默认关闭的受限浏览器工具集**（受控出口代理防 SSRF、UID `65533` 隔离、独立截图挂载点 `/workspace/.browser-screenshots`） | 自研 K8s `sandboxmanager` + AIO SDK：支持实例池复用（`ReuseKey`）、显式唤醒/重启、同步/异步长命令（最长 24h）、S3 路径双向映射、公共只读卷、NetworkPolicy（含 DNS 5353 与 `AllowedServices` 白名单）、`dev-v2.1.0-xl` 新增 Sandbox `ripgrep` 搜索，以及内置 **Playwright 沙箱浏览器中间件**（含本地 `file://` 访问、内网拦截与截图落盘非空校验） |
+| **沙箱与浏览器能力** | 自研 K8s `sandboxcenter`：零特权 `Guard` Pod（UDS 控制、命令回执去重 `OutcomeUnknown`）+ **JuiceFS RWX 与 LayerFS 跨 Run 增量保存、独立 `Verifier` 校验与 `initContainer` 原子恢复**（[LayerFS 保存与恢复](sandbox-center/layerfs-save-verification.md)）+ **会话级 Idle TTL 热复用** + **Sandbox 原生 `glob`/`grep`**（`ripgrep` 主路径 + Python 3 兜底、`O_NOFOLLOW` `dir_fd` 锚定、50 MiB/384 KiB 护栏）+ **默认关闭的受限浏览器工具集**（受控出口代理防 SSRF、UID `65533` 隔离、独立截图挂载点 `/workspace/.browser-screenshots`）+ **默认关闭的多租户 K8s `NetworkPolicy` 自动管理**（`default-deny` 覆盖 Sandbox/Saver/Verifier、DNS 53/5353、`AllowedServices`/`AllowedCIDRs` 与仅限浏览器沙箱的 `BrowserProxy` 隔离，见 [browser-rollout.md](sandbox-center/browser-rollout.md)） | 自研 K8s `sandboxmanager` + AIO SDK：支持实例池复用（`ReuseKey`）、显式唤醒/重启、同步/异步长命令（最长 24h）、S3 路径双向映射、公共只读卷、NetworkPolicy（含 DNS 5353 与 `AllowedServices` 白名单）、`release-v2.1.0` 已合入 Sandbox `ripgrep` 搜索，以及内置 **Playwright 沙箱浏览器中间件**（含本地 `file://` 访问、内网拦截与截图落盘非空校验） |
 | **外部渠道与辅助场景** | **明确不做**（无 IM 渠道、无 Cron 调度、无写作模板） | 内置 **飞书、钉钉、企业微信、蓝信、Claw** 渠道连接器与事件总线（`internal/app/channel`、`internal/pkg/channel`）；内置定时自动化任务（`automation`）；内置写作助手（`WritingAgents`） |
-| **计费治理与可观测性** | **严格计费闭环 + 跨进程 OTel/Prometheus 护栏 + 运维模板**：API 提交期冻结单价快照，`durable_usage` 按 `(run_id, turn, call)` 幂等记账，派发中崩溃触发 `InflightModel` 未知消费阻断（`Blocked`）与人工审计 `Unblock`（[pkg/durable/usage.go](../pkg/durable/usage.go)）；P2-10 已打通跨 API-DB-Worker-Outbox-SSE 全链路 `traceparent` 与队列/执行/重试低基数指标，P2-11 提供只读滞留态巡检，P3-14 已补齐 Worker 按模型/类型 Token 吞吐量 Counter（防高基数）与覆盖全量 18 项指标的 Grafana 看板及 13 条 Prometheus 告警模板（[observability/README.md](observability/README.md)） | 侧重可观测与运营统计：集成 OpenTelemetry（Trace/Metric/Log）、CozeLoop 链路追踪（已统一 Run TraceID）、按模型名称统计的全局 Token 吞吐量指标（`agentic_kit.model.token.count`）与 Grafana 看板模板、Run 级 Token/缓存命中统计日志、专家使用量统计与 `service-monitor` 上报；无 USD 账本与未知消费熔断 |
+| **计费治理与可观测性** | **严格计费闭环 + 跨进程 OTel/Prometheus 护栏 + 双仓 Helm 运维模板**：API 提交期冻结单价快照，`durable_usage` 按 `(run_id, turn, call)` 幂等记账，派发中崩溃触发 `InflightModel` 未知消费阻断（`Blocked`）与人工审计 `Unblock`（[pkg/durable/usage.go](../pkg/durable/usage.go)）；P2-10 已打通跨 API-DB-Worker-Outbox-SSE 全链路 `traceparent` 与队列/执行/重试低基数指标，P2-11 提供只读滞留态巡检，P3-14 与后续加固已补齐 Worker 按模型/类型 Token 吞吐量 Counter（防高基数）、覆盖全量 18 项指标的 Grafana 看板、13 条 Prometheus 告警模板及双仓 Helm `Service`/`ServiceMonitor`/`PrometheusRule`（含告警规则漂移测试，[observability/README.md](observability/README.md)） | 侧重可观测与运营统计：集成 OpenTelemetry（Trace/Metric/Log）、CozeLoop 链路追踪（已统一 Run TraceID）、按模型名称统计的全局 Token 吞吐量指标（`agentic_kit.model.token.count`）与 Grafana 看板模板、Run 级 Token/缓存命中统计日志、专家使用量统计与 `service-monitor` 上报；无 USD 账本与未知消费熔断 |
 
 ---
 
@@ -56,7 +55,7 @@
 2. **上下文分级降级与原文可恢复思想**：双方都放弃了早期粗暴截断导致的模型“失忆”或工具调用配对损坏问题，统一采用“会话摘要水位游标 + 工具结果分级降级（`full -> preview -> stub`）+ 数据库保留完整原文并提供按需回读句柄（`read_step_result` / `restore_tool`）”的模式。
 3. **中文友好的窗口预算估算**：均针对中英文混排引入 CJK 加权估算逻辑（避免纯字节或纯字符计数在中文长文本下出现较大偏差），并在模型返回上下文超限时执行缩小重试。
 4. **基于 Checkpoint 的人工澄清暂停恢复**：模型调用澄清工具向用户提问时，双方均持久化 Eino checkpoint 并释放当前执行协程，待用户回答到达后再从断点恢复执行。
-5. **Kubernetes 原生沙箱隔离与租约管理**：均内置基于 `client-go` 的 Kubernetes 沙箱控制模块（[internal/sandboxcenter](../internal/sandboxcenter/handler.go) 与 `internal/app/sandboxmanager`），包含网络策略隔离、租约续期与异步/长耗时命令管控。
+5. **Kubernetes 原生沙箱隔离与租约管理**：均内置 Kubernetes 沙箱控制模块（[internal/sandboxcenter](../internal/sandboxcenter/handler.go) 与 `internal/app/sandboxmanager`），包含网络策略隔离、租约续期与异步/长耗时命令管控。
 
 ---
 
@@ -79,7 +78,7 @@
 * **`~/Code/agentic-kit`（`dev-v2.0.0`）**：将单个超长 Run 内部的实时压缩作为重点重构方向（`internal/app/agent/conversation/compression/`），支持在百次工具调用的同一轮 Run 内实时触发摘要模型生成九节结构化摘要，并由代码强制拼接最近文件索引与关键块，对超长交互对话的语义保留密度更高，但运行期会引入额外的摘要模型调用延迟。
 
 ### 5. 记忆治理：多级受众隔离与不可变归档 vs 零配置自动整理
-* **`agentic-kit-api`**：[internal/app/memory/service.go](../internal/app/memory/service.go) 围绕企业合规与可追溯性设计，支持 `OwnerPrivate`、`ActorPrivate`、`ActorProject`（区分 `Private`/`Project` 输出可见性，避免私人偏好泄漏进项目共享任务），每次项目操作实时校验 Forge 权限，并通过 `MemoryOperation` 持久回执将变更归档至 `artifact-go` 形成不可变版本历史，支持按版本读取与显式 `Restore`。代价是目前仅支持人工维护与确定性词项召回，尚未实现模型自动提炼与语义检索。
+* **`agentic-kit-api`**：[internal/app/memory/service.go](../internal/app/memory/service.go) 围绕企业合规与可追溯性设计，支持 `OwnerPrivate`、`ActorPrivate`、`ActorProject` 与 `ProjectShared`（区分 `Private`/`Project` 输出可见性，避免私人偏好泄漏进项目共享任务），每次项目操作实时校验 Forge 权限，提供受控 `MemoryProposal` 审批流与零外部扩展的 PostgreSQL 原生 FTS + CJK/词法 RRF 混合召回，并通过 `MemoryOperation` 持久回执将变更归档至 `artifact-go` 形成不可变版本历史，支持按版本读取与显式 `Restore`。向量语义检索与无审批后台 LLM 自动整理在真实召回需求与成本收益明确前暂不默认开启。
 * **`~/Code/agentic-kit`（`dev-v2.0.0`）**：`internal/app/agent/usermemory/curator.go` 聚焦终端用户零配置体验，由模型调用 `SaveUserMemory` 实时记录用户记忆，后台每 24 小时批量唤醒 LLM 自动去重、以最新时间覆盖冲突并删除已声明失效的旧条目；但缺少项目级可见性隔离、乐观锁版本树与外部不可变审计归档。
 
 ### 6. 沙箱工程：LayerFS 跨轮持久工作区 vs 沙箱池复用与浏览器一体化
@@ -102,7 +101,7 @@
   3. **架构解耦干净且安全边界明确**：零垂直场景耦合，Forge 租户/项目权限、Memory 受众隔离、Callback HMAC 验签与 LayerFS 内容寻址校验边界清晰，Go SDK 纯净易复用。
 * **局限**：
   1. **产品层开箱能力较少**：不内置工作流图引擎、技能包市场、RAG 知识库接入、专有 OCR/图像理解工具与 IM 机器人渠道（通用受限浏览器工具默认关闭，需按需配置启用），业务方需在外部应用层自行组装。
-  2. **P0、P1、P2 与 P3 共 14 项通用内核原语已全部落地**：P0–P2 已覆盖实时双流 SSE、标准 MCP、双模式 Sub-Agent、多模态附件与产物索引、按需 Skill、Session Fork、沙箱热复用与受限浏览器、Memory 演进、明确零消费模型重试、全链路 OTel 与滞留巡检；P3 已在 Worker `v0.11.0`–`v0.13.0` 与 API `v0.18.0`+ 依次落地 Sandbox 原生 `glob`/`grep`（P3-12）、Artifact 签名 URL 直传与原生 PDF 隔离输入（P3-13）以及按模型 Token 吞吐量指标与 Grafana/告警模板（P3-14）。子 Run 的 Sandbox 写入按契约不回流父工作区。
+  2. **P0、P1、P2 与 P3 共 14 项通用内核原语及配套生产加固已全部落地**：P0–P2 已覆盖实时双流 SSE、标准 MCP、双模式 Sub-Agent、多模态附件与产物索引、按需 Skill、Session Fork、沙箱热复用与受限浏览器、Memory 演进、明确零消费模型重试、全链路 OTel 与滞留巡检；P3 已在 Worker `v0.11.0`–`v0.13.0` 与 API `v0.18.0`+ 依次落地 Sandbox 原生 `glob`/`grep`（P3-12）、Artifact 签名 URL 直传与原生 PDF 隔离输入（P3-13）以及按模型 Token 吞吐量指标与 Grafana/告警模板（P3-14），并进一步补齐了双仓 Helm 监控模板（`Service`/`ServiceMonitor`/`PrometheusRule`）、Sandbox 多租户 K8s `NetworkPolicy` 隔离与 Go SDK `RunEventReader` + 端到端 Reference Demo。子 Run 的 Sandbox 写入按契约不回流父工作区。
   3. **运行期外部依赖门槛较高**：完整运行依赖 `artifact-go` 与 `forge-tenant-api`，生产级跨节点沙箱保存恢复需配置 JuiceFS `ReadWriteMany` 存储类。
 
 ### `~/Code/agentic-kit`（`origin/dev-v2.0.0` / `origin/dev-2.0.0`）
@@ -199,6 +198,8 @@
 4. **回填基线与记录**：更新文首“当前对比基线”表的分支、提交 SHA 与对比日期，并在下方“历史对比记录”顶部按日期倒序追加一条新记录。
 
 ### 历史对比记录
+
+* **2026-12-08 增量对比 `origin/release-v2.1.0`（`ba08882f`）并收口三项生产加固与 SDK 底座**：只读核对上游 `72bf8c94..ba08882f` 的 16 个非合并提交（以及 `origin/dev-v2.1.0-zyh` `b31afc9c`）：（1）`3af76611`（Sandbox `ripgrep` 搜索）已由本仓 P3-12（`agentic-kit-worker v0.11.0`）完整覆盖；（2）`64a72036` 主体为产品层 OpenSearch 历史检索主模型 Markdown 摘要与对话模板重构，继续留在内核外，其 `<history_compressed>` / `<system_reminder>` 标签仅属提示词包装细节，当前 `context-v4` 无需引入不必要变更；（3）`ce831aab` / `9349050d`（Claw/多智能体调用已发布工作流）及执行面进程见证中，工作流属产品层，崩溃接管已由本仓 PostgreSQL 租约 + `epoch` 隔离与 `durable_step` 覆盖；（4）其余 12 个提交（个人/组织技能 `scope`、Claw/多智能体资源绑定统一与排序、技能迁移 CLI 及 `b31afc9c` 能力页列表统一）均属产品应用层，继续保持在通用内核外。同期本仓与 `agentic-kit-worker` 在 P0–P3 收官基础上完成三项加固交付：双仓 Helm 监控模板与告警漂移校验（`064fb79` / `7c9bbf9`，Chart `0.15.1` / `0.13.1`）、默认关闭的 Sandbox 多租户 K8s `NetworkPolicy` 隔离（`51e99bd`）以及 Go SDK `RunEventReader` SSE 解码器与端到端 Reference Demo（`3186cf1`，[examples/sdk-reference](../examples/sdk-reference/README.md)）。Memory 演进评估结论：在 P1-8 已落地 `ProjectShared`、受控 Memory Proposal 与 PostgreSQL FTS + CJK RRF 混合召回的基础上，向量检索与后台 LLM 自动整理待实际业务出现跨语言语义召回刚需后再评估引入，避免提前增加外部向量扩展与后台模型开销。
 
 * **2026-12-08 P3-14（按模型 Token 吞吐量指标与 Grafana/告警模板）落地，P0–P3 共 14 项全部收官**：`agentic-kit-worker v0.13.0`（Chart `0.13.0`）新增 `agentic_worker_model_tokens_total{model,kind,token_type}`、防高基数 `[Metrics]` 配置（白名单 + 视图/共享 collector 双重动态上限）与关键告警目标 0 值预置；`agentic-kit-api` 零 Go 运行时改动，沉淀覆盖全量 18 项指标的 [grafana-dashboard.json](observability/grafana-dashboard.json)、13 条跨集群安全聚合的 [prometheus-alerts.yaml](observability/prometheus-alerts.yaml) 与 [observability/README.md](observability/README.md)（联动 P2-11 只读巡检）。至此 P0–P3 全部 14 项通用内核补强能力全部完成。
 
