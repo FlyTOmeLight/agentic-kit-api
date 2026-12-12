@@ -118,3 +118,82 @@ func TestDeferFailsAtDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestRunFinishedAtTerminalTransitions(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	check := func(id string, want Status) {
+		t.Helper()
+		var row table.Run
+		if err := store.DB().Select("status", "finished_at").Where("id = ?", id).Take(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if row.Status != want || (row.FinishedAt != nil) != want.Terminal() {
+			t.Fatalf("run %s: status %s, finished_at %v, want %s", id, row.Status, row.FinishedAt, want)
+		}
+	}
+	state := json.RawMessage(`{}`)
+	for _, path := range []string{"retry", "defer", "failure", "expiry"} {
+		t.Run(path, func(t *testing.T) {
+			run := createRun(t, store)
+			check(run.ID, Queued)
+			if path == "expiry" {
+				if err := store.DB().
+					Exec("UPDATE durable_run SET deadline=clock_timestamp() WHERE id=?", run.ID).
+					Error; err != nil {
+					t.Fatal(err)
+				}
+				if _, err := store.Claim(ctx, "worker", time.Minute); !errors.Is(err, ErrNoWork) {
+					t.Fatal(err)
+				}
+			} else {
+				current := claim(t, store, "worker")
+				check(run.ID, Running)
+				switch path {
+				case "retry":
+					for {
+						if err := store.Retry(
+							ctx,
+							current.Lease(),
+							state,
+							"failed",
+							0,
+						); err != nil {
+							t.Fatal(err)
+						}
+						if current.Attempt >= current.MaxAttempts {
+							break
+						}
+						check(run.ID, Queued)
+						current = claim(t, store, "worker")
+					}
+				case "defer":
+					if err := store.Defer(
+						ctx,
+						current.Lease(),
+						state,
+						"unavailable",
+						2*time.Hour,
+					); err != nil {
+						t.Fatal(err)
+					}
+				case "failure":
+					if err := store.CommitBoundary(
+						ctx,
+						current.Lease(),
+						Boundary{Kind: BoundaryFail, State: state, Detail: "failed"},
+					); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			check(run.ID, Failed)
+		})
+	}
+	parent, child := spawnWaitingParent(t, store, ctx, "child question")
+	if err := store.Cancel(ctx, "owner", parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(parent.ID, Canceled)
+	check(child.ID, Canceled)
+}

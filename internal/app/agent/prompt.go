@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -29,12 +30,18 @@ func promptURIs(config agent.AgentConfig) []string {
 
 func (s *service) preflightDraftPrompts(ctx context.Context, row table.Agent) error {
 	identity := client.Identity{TenantID: row.TenantID, ProjectID: &row.ProjectID, PropagatedUserID: row.OwnerID}
-	return s.preflightPrompts(ctx, identity, row.OwnerID, row.TenantID, row.ProjectID, promptURIs(row.Draft))
+	return s.preflightPrompts(ctx, identity, row.OwnerID, row.TenantID, row.ProjectID, promptURIs(row.Draft), nil)
 }
 
-func (s *service) preflightAgentPrompts(ctx context.Context, identity client.Identity, row table.Agent) error {
-	uris := promptURIs(row.Draft)
-	for _, sub := range row.Draft.SubAgents {
+func (s *service) preflightAgentPrompts(
+	ctx context.Context,
+	identity client.Identity,
+	row table.Agent,
+	config agent.AgentConfig,
+	resolved map[string]string,
+) error {
+	uris := promptURIs(config)
+	for i, sub := range config.SubAgents {
 		if sub.Prompt != nil {
 			continue
 		}
@@ -57,22 +64,30 @@ func (s *service) preflightAgentPrompts(ctx context.Context, identity client.Ide
 		if version == 0 {
 			continue
 		}
-		resolved, err := s.AgentVersion(ctx, identity, row.OwnerID, child.ID, version)
+		childVersion, err := s.AgentVersion(ctx, identity, row.OwnerID, child.ID, version)
 		if err != nil {
 			return err
 		}
-		if err := agent.ValidatePromptSpec(resolved.Config.Prompt); err != nil {
+		if err := agent.ValidatePromptSpec(childVersion.Config.Prompt); err != nil {
 			return agent.ErrInvalid
 		}
-		if resolved.Config.Prompt.ArtifactURI != "" {
-			uris = append(uris, resolved.Config.Prompt.ArtifactURI)
+		if childVersion.Config.Prompt.ArtifactURI != "" {
+			uri := childVersion.Config.Prompt.ArtifactURI
+			uris = append(uris, uri)
+			if resolved != nil && strings.Contains(uri, "/aliases/") {
+				config.SubAgents[i].Prompt = childVersion.Config.Prompt
+			}
 		}
 	}
-	return s.preflightPrompts(ctx, identity, row.OwnerID, row.TenantID, row.ProjectID, uris)
+	return s.preflightPrompts(ctx, identity, row.OwnerID, row.TenantID, row.ProjectID, uris, resolved)
 }
 
 func (s *service) preflightPrompts(
-	ctx context.Context, identity client.Identity, owner, tenantID, projectID string, uris []string,
+	ctx context.Context,
+	identity client.Identity,
+	owner, tenantID, projectID string,
+	uris []string,
+	resolved map[string]string,
 ) error {
 	if len(uris) == 0 {
 		return nil
@@ -129,11 +144,28 @@ func (s *service) preflightPrompts(
 			continue
 		}
 		seen[uri] = true
-		if _, err := s.artifact.ResolvePrompt(ctx, identity, uri); err != nil {
+		if _, ok := resolved[uri]; ok {
+			continue
+		}
+		prompt, err := s.artifact.ResolvePrompt(ctx, identity, uri)
+		if err != nil {
 			if errors.Is(err, agent.ErrNotFound) {
 				return fmt.Errorf("%w: prompt version is missing or unreadable", agent.ErrInvalid)
 			}
 			return err
+		}
+		if resolved != nil {
+			if prompt == nil {
+				return agent.ErrInvalid
+			}
+			fixed, err := client.PromptURIInScope(identity, prompt.VersionURI)
+			ref, _ := client.PromptURIInScope(identity, uri)
+			if err != nil || fixed.VersionID == "" || fixed.ArtifactID != ref.ArtifactID ||
+				fixed.ProjectID != ref.ProjectID ||
+				ref.VersionID != "" && ref.VersionID != fixed.VersionID {
+				return agent.ErrInvalid
+			}
+			resolved[uri] = prompt.VersionURI
 		}
 	}
 	return nil

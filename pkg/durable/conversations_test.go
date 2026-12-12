@@ -84,11 +84,11 @@ func TestPublishedSnapshotsAndConversationHistory(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := submitFixture(t, s, "owner", session.ID, "second", "follow up", time.Hour, 3, changed)
+	second, _, err := submitFixture(t, s, "owner", session.ID, "second", "follow up", time.Hour, 3, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.Spec.SystemPrompt != "version two" || second.ConfigVersion != "2" || len(second.Spec.History) != 2 ||
+	if second.Spec.SystemPrompt != "version one" || second.ConfigVersion != "1" || len(second.Spec.History) != 2 ||
 		second.Spec.History[0].Content != "first question" ||
 		second.Spec.History[1].Content != "first answer" {
 		t.Fatalf("bad second turn: %+v", second.Spec)
@@ -103,7 +103,7 @@ func TestPublishedSnapshotsAndConversationHistory(t *testing.T) {
 		t.Fatalf("decode context snapshot: %v", err)
 	}
 	if snapshot.MemoryMode != contextbuilder.MemoryOff ||
-		snapshot.Materials.SystemInstruction != "version two" ||
+		snapshot.Materials.SystemInstruction != "version one" ||
 		len(snapshot.Materials.History) != 1 ||
 		len(snapshot.Materials.History[0].Messages) != 4 {
 		t.Fatalf("bad context snapshot: %+v", snapshot)

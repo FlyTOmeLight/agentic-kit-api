@@ -7,6 +7,8 @@ import (
 )
 
 type Session struct {
+	PinnedAgentVersion   int64     `gorm:"not null;default:0"`
+	RoutingBucket        string    `gorm:"type:text;not null;default:'primary'"`
 	ID                   string    `gorm:"type:text;primaryKey;not null"`
 	TenantID             string    `gorm:"type:text;not null;index:session_owner,priority:1"`
 	ProjectID            string    `gorm:"type:text;not null"`

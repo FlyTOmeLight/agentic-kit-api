@@ -191,3 +191,35 @@ func (h *Controller) listAgents(c *core.Context) {
 	}
 	c.JSON(200, sdk.Page[sdk.Agent]{Items: items})
 }
+
+// updateAgentRollout 更新 Agent 灰度流量、晋升或回滚。
+// @Summary 更新 Agent 灰度流量、晋升或回滚
+// @Tags Agent
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "id"
+// @Param request body agenticv1.UpdateAgentRolloutRequest true "JSON 请求"
+// @Success 200 {object} agenticv1.AgentRolloutResponse "成功"
+// @Failure 400 {object} serrors.Error "参数无效"
+// @Failure 401 {object} serrors.Error "身份校验失败"
+// @Failure 403 {object} serrors.Error "权限不足"
+// @Failure 404 {object} serrors.Error "资源不存在"
+// @Failure 409 {object} serrors.Error "版本、任务状态、评测条件或幂等标识冲突"
+// @Failure 413 {object} serrors.Error "请求体超过限制"
+// @Failure 500 {object} serrors.Error "内部错误"
+// @Failure 503 {object} serrors.Error "依赖暂不可用"
+// @Router /v1/agents/{id}/rollout [put]
+func (h *Controller) updateAgentRollout(c *core.Context) {
+	var req sdk.UpdateAgentRolloutRequest
+	if err := binder.Bind(c, &req).All().Error(); err != nil {
+		serrors.AbortWithError(c, err)
+		return
+	}
+	v, err := h.service.UpdateAgentRollout(c.Request.Context(), RequestIdentity(c), auth.UserID(c), req)
+	if err != nil {
+		apperror.Respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, v)
+}

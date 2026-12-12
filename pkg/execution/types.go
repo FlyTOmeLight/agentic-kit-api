@@ -339,6 +339,8 @@ type Goal struct {
 
 // Session is a conversation bound to one Agent across multiple runs.
 type Session struct {
+	PinnedAgentVersion   int64     `json:"pinnedAgentVersion"`
+	RoutingBucket        string    `json:"routingBucket"`
 	ID                   string    `json:"id"`
 	AgentID              string    `json:"agentID"`
 	Title                string    `json:"title"`
@@ -377,7 +379,7 @@ type ExecutionSpec struct {
 	Scope           *workspace.Scope   `json:"scope"`
 	SessionID       string             `json:"sessionID,omitempty"`
 	AgentID         string             `json:"agentID"`
-	AgentVersion    int64              `json:"agentVersion"`
+	AgentVersion    int64              `json:"agentVersion" binding:"min=0"`
 	Query           string             `json:"query"`
 	PromptVariables map[string]any     `json:"promptVariables,omitempty"`
 

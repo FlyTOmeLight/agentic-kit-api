@@ -297,3 +297,24 @@ func isCanonicalUUID(raw string) bool {
 	}
 	return true
 }
+
+func (c *executionClient) GetPromptMetrics(
+	ctx context.Context,
+	req *GetPromptMetricsRequest,
+) (*PromptMetricsResponse, error) {
+	q := url.Values{}
+	for k, v := range map[string]string{"artifactID": req.ArtifactID, "agentID": req.AgentID, "projectID": req.ProjectID, "since": req.Since, "until": req.Until} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	return jsonResult[PromptMetricsResponse](
+		ctx,
+		c.transport,
+		http.MethodGet,
+		withQuery("/internal/v1/metrics/prompts", q),
+		nil,
+		nil,
+		http.StatusOK,
+	)
+}

@@ -213,6 +213,10 @@ type Agent struct {
 	Draft            AgentConfig `json:"draft"`
 	Revision         int64       `json:"revision"`
 	PublishedVersion int64       `json:"publishedVersion"`
+	LatestVersion    int64       `json:"latestVersion"`
+	CanaryVersion    *int64      `json:"canaryVersion"`
+	CanaryWeight     int         `json:"canaryWeight"`
+	RolloutRevision  int64       `json:"rolloutRevision"`
 	CreatedAt        time.Time   `json:"createdAt"`
 	UpdatedAt        time.Time   `json:"updatedAt"`
 }

@@ -60,6 +60,14 @@ func TestAgentEditingAndPersistentSessions(t *testing.T) {
 	}
 	// Recreating the router must load definitions and history from the database.
 	router = NewRouter(t, store, nil, tokens)
+	if session.PinnedAgentVersion != 1 || session.RoutingBucket != "primary" {
+		t.Fatalf("original session: %+v", session)
+	}
+	fresh, err := store.CreateSession(t.Context(), "owner", session.AgentID, "fresh")
+	if err != nil || fresh.PinnedAgentVersion != 2 {
+		t.Fatalf("new session: %+v %v", fresh, err)
+	}
+	sessionPath = "/v1/sessions/" + fresh.ID
 	w = request(router, "POST", sessionPath+"/messages", `{"query":"hello"}`, testToken, "request")
 	if w.Code != 202 {
 		t.Fatal(w.Body.String())
@@ -86,7 +94,11 @@ func TestAgentEditingAndPersistentSessions(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
 			t.Fatal(err)
 		}
-		if w.Code != 200 || len(page.Items) != 1 {
+		want := 1
+		if path == "/v1/sessions?agentID="+session.AgentID {
+			want = 2
+		}
+		if w.Code != 200 || len(page.Items) != want {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
 	}

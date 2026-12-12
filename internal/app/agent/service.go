@@ -20,6 +20,7 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
+	sdk "github.com/FlyTOmeLight/agentic-kit-api/sdk/go/agenticv1"
 )
 
 // maxPayloadBytes matches the artifact service default; oversized configs are
@@ -29,6 +30,12 @@ const maxPayloadBytes = 262144
 // Service owns the Agent asset lifecycle. Drafts live in the local database;
 // published bodies live as immutable artifact versions.
 type Service interface {
+	UpdateAgentRollout(
+		ctx context.Context,
+		identity client.Identity,
+		owner string,
+		req sdk.UpdateAgentRolloutRequest,
+	) (*sdk.AgentRolloutResponse, error)
 	CreateAgent(ctx context.Context, owner, name string, config durable.AgentConfig) (*durable.Agent, error)
 	Agent(ctx context.Context, owner, id string) (*durable.Agent, error)
 	Agents(ctx context.Context, owner, after string, limit int) ([]durable.Agent, error)
@@ -101,6 +108,10 @@ func agentFromRow(r table.Agent) *durable.Agent {
 		Draft:            r.Draft,
 		Revision:         r.Revision,
 		PublishedVersion: r.PublishedVersion,
+		LatestVersion:    r.LatestVersion,
+		CanaryVersion:    r.CanaryVersion,
+		CanaryWeight:     r.CanaryWeight,
+		RolloutRevision:  r.RolloutRevision,
 		CreatedAt:        r.CreatedAt.UTC(),
 		UpdatedAt:        r.UpdatedAt.UTC(),
 	}
@@ -262,6 +273,11 @@ func (s *service) PublishAgent(
 	})
 	var exists *publishedExists
 	if errors.As(err, &exists) {
+		// During rollout the published artifact may contain locked aliases
+		// while the editable draft still contains floating references.
+		if source.CanaryVersion != nil {
+			return s.AgentVersion(ctx, identity, owner, id, exists.number)
+		}
 		return &durable.AgentVersion{
 			AgentID:   id,
 			Number:    exists.number,
@@ -280,14 +296,28 @@ func (s *service) PublishAgent(
 	if len(payload) > maxPayloadBytes {
 		return nil, agent.ErrInvalid
 	}
-	if err := s.preflightAgentPrompts(ctx, identity, source); err != nil {
+	key := publishKey(id, revision)
+	if source.CanaryVersion != nil {
+		draft.SubAgents = slices.Clone(draft.SubAgents)
+		changed, err := s.lockRolloutPrompts(ctx, identity, source, &draft, map[string]string{})
+		if err != nil {
+			return nil, err
+		}
+		if changed {
+			payload, err = json.Marshal(draft)
+			if err != nil || len(payload) > maxPayloadBytes {
+				return nil, agent.ErrInvalid
+			}
+			key = durable.Hash([]byte(key + ":" + durable.Hash(payload)))
+		}
+	} else if err := s.preflightAgentPrompts(ctx, identity, source, draft, nil); err != nil {
 		return nil, err
 	}
 	artifactID, err := s.collection(ctx, identity, id)
 	if err != nil {
 		return nil, err
 	}
-	ref, err := s.artifact.PublishVersion(ctx, identity, artifactID, publishKey(id, revision), payload)
+	ref, err := s.artifact.PublishVersion(ctx, identity, artifactID, key, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -305,14 +335,14 @@ func (s *service) PublishAgent(
 			version = existing
 			return nil
 		}
-		if row.Revision != revision {
+		if row.Revision != revision || row.RolloutRevision != source.RolloutRevision {
 			// The remote version just published becomes an orphan; the caller
 			// retries the new revision.
 			return agent.ErrConflict
 		}
 		version = table.AgentVersion{
 			AgentID:            id,
-			Number:             row.PublishedVersion + 1,
+			Number:             max(row.LatestVersion, row.PublishedVersion) + 1,
 			ArtifactVersionID:  ref.ID,
 			ArtifactVersionURI: ref.URI,
 		}
@@ -323,6 +353,9 @@ func (s *service) PublishAgent(
 	})
 	if err != nil {
 		return nil, err
+	}
+	if version.ArtifactVersionID != ref.ID {
+		return s.AgentVersion(ctx, identity, owner, id, version.Number)
 	}
 	return &durable.AgentVersion{
 		AgentID:   id,

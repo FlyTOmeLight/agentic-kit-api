@@ -36,15 +36,29 @@ func (s *Store) ForkSession(
 
 	var forked *Session
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var source table.Session
-		if err := table.TenantQuery(ctx, tx).
-			Where("owner_id = ? AND id = ?", owner, sourceSessionID).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			Take(&source).Error; err != nil {
+		// Match forced rollback's agent -> session lock order. Otherwise the
+		// fork insert acquires its FK key-share lock while holding the session.
+		sourceQuery := func() *gorm.DB {
+			q := table.TenantQuery(ctx, tx).Where("owner_id = ? AND id = ?", owner, sourceSessionID)
+			if scope, ok := access.FromContext(ctx); ok {
+				q = q.Where("project_id = ?", scope.ProjectID)
+			}
+			return q
+		}
+		var binding table.Session
+		if err := sourceQuery().Select("agent_id").Take(&binding).Error; err != nil {
 			return recordError(err)
 		}
-		if scope, scoped := access.FromContext(ctx); scoped && source.ProjectID != scope.ProjectID {
-			return ErrNotFound
+		if err := tx.Select("id").Where("id = ?", binding.AgentID).
+			Clauses(clause.Locking{Strength: "KEY SHARE"}).Take(&table.Agent{}).Error; err != nil {
+			return recordError(err)
+		}
+		var source table.Session
+		if err := sourceQuery().Clauses(clause.Locking{Strength: "UPDATE"}).Take(&source).Error; err != nil {
+			return recordError(err)
+		}
+		if source.AgentID != binding.AgentID {
+			return ErrConflict
 		}
 
 		// Sub-agent runs own internal child sessions that cannot be forked.
@@ -103,6 +117,8 @@ func (s *Store) ForkSession(
 		}
 
 		forkRow := table.Session{
+			PinnedAgentVersion:   source.PinnedAgentVersion,
+			RoutingBucket:        primaryIfEmpty(source.RoutingBucket),
 			ID:                   NewID(),
 			TenantID:             source.TenantID,
 			ProjectID:            source.ProjectID,

@@ -18,18 +18,20 @@ const (
 
 // SubmitCommand is the durable accept input for chat and application entrypoints.
 type SubmitCommand struct {
-	SystemInstruction string
-	PromptManifest    *PromptManifest
-	Attachments       []Attachment
-	PricingSnapshot   *PricingSnapshot
-	Skills            []SkillSnapshot
-	SubAgents         []SubAgentSnapshot
-	Owner             string
-	RequestKey        string
-	RequestHash       string
-	TTL               time.Duration
-	MaxAttempts       int
-	Kind              SubmitKind
+	ExpectedAgentVersion int64
+	RoutingBucket        string
+	SystemInstruction    string
+	PromptManifest       *PromptManifest
+	Attachments          []Attachment
+	PricingSnapshot      *PricingSnapshot
+	Skills               []SkillSnapshot
+	SubAgents            []SubAgentSnapshot
+	Owner                string
+	RequestKey           string
+	RequestHash          string
+	TTL                  time.Duration
+	MaxAttempts          int
+	Kind                 SubmitKind
 
 	// Chat: explicit session and user query.
 	SessionID string

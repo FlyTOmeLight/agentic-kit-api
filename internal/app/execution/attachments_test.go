@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
+	"github.com/FlyTOmeLight/agentic-kit-api/internal/app/apperror"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/client"
 	appconfig "github.com/FlyTOmeLight/agentic-kit-api/internal/config"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
@@ -275,6 +280,31 @@ func TestArtifactAttachmentsAuthorizeAndReplay(t *testing.T) {
 						checks,
 					)
 				}
+			}
+			if !chat {
+				t.Run("explicit version conflict precedes unavailable resolver", func(t *testing.T) {
+					beforeCalls, beforeChecks := remote.calls, checks
+					remote.err = agent.ErrUnavailable
+					spec.AgentVersion = 2
+					defer func() { spec.AgentVersion = 1 }()
+					_, _, err := submit(ctx, identity, "conflicting-version", input)
+					response := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(response)
+					c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+					apperror.Respond(c, err)
+					if response.Code != http.StatusConflict {
+						t.Fatalf("response: %d %s", response.Code, response.Body.String())
+					}
+					if !errors.Is(err, durable.ErrConflict) || remote.calls != beforeCalls ||
+						checks != beforeChecks+1 {
+						t.Fatalf(
+							"version conflict: %v, resolve calls=%d, project checks=%d",
+							err,
+							remote.calls-beforeCalls,
+							checks-beforeChecks,
+						)
+					}
+				})
 			}
 			allowed = false
 			assertForbidden(ctx, identity)
