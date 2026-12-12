@@ -628,8 +628,8 @@ func (s *Service) publishedConfig(
 	if err != nil {
 		return agent.AgentConfig{}, err
 	}
-	var config agent.AgentConfig
-	if err = json.Unmarshal(payload, &config); err != nil {
+	config, err := agent.DecodeStoredConfig(payload)
+	if err != nil {
 		return agent.AgentConfig{}, err
 	}
 	return config, nil

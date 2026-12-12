@@ -188,6 +188,25 @@ type AgentConfig struct {
 	SelfDelegate bool            `json:"selfDelegate,omitempty"`
 }
 
+// DecodeStoredConfig decodes a persisted immutable AgentConfig payload,
+// translating legacy payloads that stored top-level systemPrompt into an inline
+// PromptSpec when prompt is absent.
+func DecodeStoredConfig(payload []byte) (AgentConfig, error) {
+	var config AgentConfig
+	if err := json.Unmarshal(payload, &config); err != nil {
+		return AgentConfig{}, err
+	}
+	if config.Prompt == nil {
+		var legacy struct {
+			SystemPrompt string `json:"systemPrompt"`
+		}
+		if err := json.Unmarshal(payload, &legacy); err == nil && legacy.SystemPrompt != "" {
+			config.Prompt = &PromptSpec{Inline: legacy.SystemPrompt}
+		}
+	}
+	return config, nil
+}
+
 type Agent struct {
 	ID               string      `json:"id"`
 	Name             string      `json:"name"`

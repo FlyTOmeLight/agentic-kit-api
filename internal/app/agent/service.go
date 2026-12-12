@@ -354,8 +354,8 @@ func (s *service) AgentVersion(
 	if err != nil {
 		return nil, err
 	}
-	var config agent.AgentConfig
-	if err = json.Unmarshal(payload, &config); err != nil {
+	config, err := agent.DecodeStoredConfig(payload)
+	if err != nil {
 		return nil, fmt.Errorf("artifact version payload is not an agent config: %w", err)
 	}
 	return &durable.AgentVersion{

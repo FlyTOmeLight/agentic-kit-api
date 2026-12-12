@@ -31,11 +31,11 @@ func (s *Service) authorizeSkillAccess(
 	owner string,
 ) (context.Context, error) {
 	scope, verified := access.FromContext(ctx)
-	if !verified || scope.TenantID == "" || scope.ProjectID == "" || owner == "" ||
+	if !verified || scope.TenantID == "" || owner == "" ||
 		!matchesArtifactIdentity(identity, owner, scope) {
 		return ctx, memory.ErrForbidden
 	}
-	if access.HasProjectRead(ctx, owner, scope) {
+	if scope.ProjectID != "" && access.HasProjectRead(ctx, owner, scope) {
 		return ctx, nil
 	}
 	return s.authorizeProjectRecall(ctx, owner, scope)

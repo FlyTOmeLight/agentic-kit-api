@@ -75,3 +75,41 @@ func TestClonePromptDefaults(t *testing.T) {
 		t.Fatalf("clone modified source defaults: %+v", original.Defaults)
 	}
 }
+
+func TestDecodeStoredConfigLegacySystemPrompt(t *testing.T) {
+	legacy := []byte(
+		`{"systemPrompt":"Legacy instructions.","model":{"name":"m","baseURL":"https://model.test/v1"},"maxTurns":3}`,
+	)
+	cfg, err := DecodeStoredConfig(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Prompt == nil || cfg.Prompt.Inline != "Legacy instructions." {
+		t.Fatalf("unexpected decoded prompt: %+v", cfg.Prompt)
+	}
+	if err := ValidateAgentConfig(cfg); err != nil {
+		t.Fatalf("legacy decoded config failed validation: %v", err)
+	}
+
+	modern := []byte(
+		`{"systemPrompt":"Ignored","prompt":{"inline":"Modern."},"model":{"name":"m","baseURL":"https://model.test/v1"},"maxTurns":3}`,
+	)
+	cfg, err = DecodeStoredConfig(modern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Prompt == nil || cfg.Prompt.Inline != "Modern." {
+		t.Fatalf("explicit prompt should win over systemPrompt: %+v", cfg.Prompt)
+	}
+
+	emptyPrompt := []byte(
+		`{"systemPrompt":"Ignored","prompt":{},"model":{"name":"m","baseURL":"https://model.test/v1"},"maxTurns":3}`,
+	)
+	cfg, err = DecodeStoredConfig(emptyPrompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateAgentConfig(cfg); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected invalid config for explicit empty prompt, got %v", err)
+	}
+}

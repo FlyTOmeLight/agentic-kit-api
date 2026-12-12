@@ -613,3 +613,61 @@ func TestSkillSubmissionBudgetAndTotalLimit(t *testing.T) {
 		t.Fatalf("expected agent.ErrInvalid when total skills > 32, got %v", err)
 	}
 }
+
+func TestTenantScopedSessionWithSkills(t *testing.T) {
+	store := tenantTestStore(t)
+	const tenant, owner = "tenant-skill-only", "owner-skill-only"
+	ctx := access.WithScope(t.Context(), access.Scope{TenantID: tenant})
+	identity := client.Identity{TenantID: tenant, PropagatedUserID: owner, RequestID: "req-tenant-skill"}
+	skillURI := "artifact://tenant-skill-only/artifacts/skill/s/versions/v1"
+	cfg := agent.AgentConfig{
+		Prompt:   &agent.PromptSpec{Inline: "helper"},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 2,
+		Skills:   []agent.SkillRef{{Name: "guide", ArtifactURI: skillURI}},
+	}
+	art := &skillTestArtifactStore{
+		configs: map[string]agent.AgentConfig{"col:v1": cfg},
+		skills: map[string]client.ResolvedSkill{
+			skillURI: {
+				VersionURI:  skillURI,
+				Description: "Guide",
+				Files: []client.ResolvedSkillFile{
+					{
+						Path:      "SKILL.md",
+						FileID:    "f1",
+						FileURI:   skillURI + "/files/SKILL.md",
+						SizeBytes: 4,
+					},
+				},
+			},
+		},
+	}
+	row := table.Agent{
+		ID: "agent-tenant-skill", TenantID: tenant, OwnerID: owner, Name: "Tenant Skill Agent",
+		Draft: cfg, Revision: 1, PublishedRevision: 1, PublishedVersion: 1,
+	}
+	if err := store.DB().WithContext(ctx).Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB().WithContext(ctx).Create(&table.AgentVersion{
+		AgentID: row.ID, Number: 1, ArtifactVersionID: "v1", ArtifactVersionURI: "artifact://t/v1",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sess, err := store.CreateSession(ctx, owner, row.ID, "tenant-skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, art)
+	run, _, err := svc.SubmitChat(
+		ctx, identity, owner, sess.ID, "req-ts-1", "hi",
+		nil, nil, nil, time.Hour, 2, memory.SelectionOff, memory.RecallFilter{},
+	)
+	if err != nil {
+		t.Fatalf("tenant-scoped session with skills failed: %v", err)
+	}
+	if len(run.Spec.Skills) != 1 || run.Spec.Skills[0].Name != "guide" {
+		t.Fatalf("unexpected frozen skills: %+v", run.Spec.Skills)
+	}
+}
