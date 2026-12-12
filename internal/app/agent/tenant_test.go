@@ -49,7 +49,7 @@ func TestAgentTenantIsolation(t *testing.T) {
 				t.Fatalf("tenant list: agents=%+v err=%v", listed, err)
 			}
 			own := listed[0]
-			if own.Draft.SystemPrompt != tenant {
+			if own.Draft.Prompt.Inline != tenant {
 				t.Fatalf("listed another tenant's agent: %+v", own)
 			}
 			if _, err := service.Agent(ctx, owner, own.ID); err != nil {
@@ -67,7 +67,7 @@ func TestAgentTenantIsolation(t *testing.T) {
 				t.Fatalf("own update: %v", err)
 			}
 			version, err := service.AgentVersion(ctx, identity, owner, own.ID, 1)
-			if err != nil || version.Config.SystemPrompt != tenant {
+			if err != nil || version.Config.Prompt.Inline != tenant {
 				t.Fatalf("own immutable version: version=%+v err=%v", version, err)
 			}
 
@@ -122,7 +122,7 @@ func TestAgentTenantIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 			if unchanged.Revision != foreign.Revision || unchanged.Name != foreign.Name ||
-				unchanged.Draft.SystemPrompt != foreign.Draft.SystemPrompt ||
+				unchanged.Draft.Prompt.Inline != foreign.Draft.Prompt.Inline ||
 				unchanged.PublishedVersion != foreign.PublishedVersion {
 				t.Fatalf(
 					"cross-tenant operation mutated agent: before=%+v after=%+v",

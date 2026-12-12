@@ -1,7 +1,7 @@
 {
   "name": "本地 Qwen 助手",
   "config": {
-    "systemPrompt": "你是一个可靠的助手。信息不足时先向用户澄清。",
+    "prompt": { "inline": "你是一个可靠的助手。信息不足时先向用户澄清。" },
     "model": {
       "name": "qwen3.8:27b-mlx",
       "baseURL": "http://127.0.0.1:11434/v1",

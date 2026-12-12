@@ -16,6 +16,8 @@ import (
 )
 
 type submittedMessage struct {
+	promptVariables         map[string]any
+	subAgentPromptVariables map[string]map[string]any
 	Service
 	called              bool
 	session, key, query string
@@ -27,7 +29,8 @@ func (s *submittedMessage) Submit(
 	_ client.Identity,
 	_, session, key, query string,
 	attachments []durable.Attachment,
-
+	promptVariables map[string]any,
+	subAgentPromptVariables map[string]map[string]any,
 	_ time.Duration,
 	_ int,
 	_ memory.Selection,
@@ -35,6 +38,8 @@ func (s *submittedMessage) Submit(
 ) (*durable.Run, bool, error) {
 	s.called = true
 	s.attachments = attachments
+	s.promptVariables = promptVariables
+	s.subAgentPromptVariables = subAgentPromptVariables
 	s.session, s.key, s.query = session, key, query
 	return &durable.Run{ID: "run", SessionID: session}, true, nil
 }
@@ -57,7 +62,7 @@ func TestSubmitMessageSourcesRemainSeparate(t *testing.T) {
 				http.MethodPost,
 				tc.path,
 				strings.NewReader(
-					`{"query":"original input","attachments":[{"kind":"file","uri":"/tmp/test","name":"test","mediaType":"text/plain"}]}`,
+					`{"query":"original input","attachments":[{"kind":"file","uri":"/tmp/test","name":"test","mediaType":"text/plain"}],"promptVariables":{"topic":"primary"},"subAgentPromptVariables":{"review":{"topic":"specialist"}}}`,
 				),
 			)
 			req.Header.Set("Content-Type", "application/json")
@@ -77,6 +82,14 @@ func TestSubmitMessageSourcesRemainSeparate(t *testing.T) {
 			if submitted.called &&
 				(len(submitted.attachments) != 1 || submitted.attachments[0].URI != "/tmp/test") {
 				t.Fatalf("Submit received attachments=%+v", submitted.attachments)
+			}
+			if submitted.called && (submitted.promptVariables["topic"] != "primary" ||
+				submitted.subAgentPromptVariables["review"]["topic"] != "specialist") {
+				t.Fatalf(
+					"Submit lost prompt variables: %v, %v",
+					submitted.promptVariables,
+					submitted.subAgentPromptVariables,
+				)
 			}
 			if submitted.called &&
 				(submitted.session != "original" || submitted.query != "original input" || submitted.key != tc.key) {

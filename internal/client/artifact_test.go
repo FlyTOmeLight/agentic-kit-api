@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/FlyTOmeLight/artifact-go/sdk/go/artifactv1"
+	"github.com/FlyTOmeLight/prompt-studio/pkg/promptspec"
 	"github.com/FlyTOmeLight/server-go/constants"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
@@ -40,6 +41,125 @@ func testIdentity() Identity {
 		ProjectID:        &project,
 		PropagatedUserID: "user-1",
 		RequestID:        "request-1",
+	}
+}
+
+func TestPromptURIInScope(t *testing.T) {
+	const version = "/artifacts/prompt/p1/versions/v1"
+	for _, tc := range []struct {
+		name, uri, project string
+		want               error
+	}{
+		{name: "tenant from project", uri: "artifact://tenant-1" + version, project: "project-1"},
+		{name: "tenant without project", uri: "artifact://tenant-1" + version},
+		{name: "project", uri: "artifact://tenant-1/projects/project-1" + version, project: "project-1"},
+		{name: "foreign tenant", uri: "artifact://other" + version, project: "project-1", want: agent.ErrInvalid},
+		{name: "foreign project", uri: "artifact://tenant-1/projects/other" + version, project: "project-1", want: agent.ErrInvalid},
+		{name: "project without project identity", uri: "artifact://tenant-1/projects/project-1" + version, want: agent.ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			identity := testIdentity()
+			identity.ProjectID = nil
+			if tc.project != "" {
+				identity.ProjectID = &tc.project
+			}
+			if _, err := PromptURIInScope(identity, tc.uri); !errors.Is(err, tc.want) {
+				t.Fatalf("scope validation = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolvePromptSharedIdentityAndResponseScope(t *testing.T) {
+	const tenantURI = "artifact://tenant-1/artifacts/prompt/p1"
+	const projectURI = "artifact://tenant-1/projects/project-1/artifacts/prompt/p1"
+	for _, tc := range []struct {
+		name, uri, projectHeader, tenant, versionURI string
+		project, user                                *string
+		want                                         error
+	}{
+		{name: "tenant", uri: tenantURI, tenant: "tenant-1", versionURI: tenantURI},
+		{
+			name: "project", uri: projectURI, projectHeader: "project-1", tenant: "tenant-1",
+			versionURI: projectURI, project: new("project-1"),
+		},
+		{
+			name: "tenant response has project", uri: tenantURI, tenant: "tenant-1", versionURI: tenantURI,
+			project: new("project-1"), want: agent.ErrInvalid,
+		},
+		{
+			name: "tenant response has user", uri: tenantURI, tenant: "tenant-1", versionURI: tenantURI,
+			user: new("user-1"), want: agent.ErrInvalid,
+		},
+		{name: "foreign tenant response", uri: tenantURI, tenant: "other", versionURI: tenantURI, want: agent.ErrInvalid},
+		{
+			name: "tenant response has project version URI", uri: tenantURI, tenant: "tenant-1", versionURI: projectURI,
+			want: agent.ErrInvalid,
+		},
+		{
+			name: "project response has tenant version URI", uri: projectURI, projectHeader: "project-1",
+			tenant: "tenant-1", versionURI: tenantURI, project: new("project-1"), want: agent.ErrInvalid,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requestURI := tc.uri + "/aliases/production"
+			versionURI := tc.versionURI + "/versions/v1"
+			payload, err := json.Marshal(promptspec.PromptVersionPayload{
+				SchemaVersion: promptspec.PromptSchemaVersion, PromptType: promptspec.TypeText,
+				TemplateSyntax: promptspec.TemplateSyntax, CompiledTemplate: "Hello",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := newTestStore(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				for header, want := range map[string]string{
+					"Authorization":                      "Bearer " + testArtifactServiceKey,
+					constants.HeaderImpersonateTenantID:  "tenant-1",
+					constants.HeaderImpersonateUserID:    "user-1",
+					constants.HeaderImpersonateProjectID: tc.projectHeader,
+					constants.HeaderProjectID:            tc.projectHeader,
+					"X-Resource-User-ID":                 "",
+					"X-Request-ID":                       "request-1",
+				} {
+					if got := r.Header.Get(header); got != want {
+						t.Errorf("%s = %q, want %q", header, got, want)
+					}
+				}
+				var request artifactv1.ResolveRequest
+				if err := json.NewDecoder(r.Body).
+					Decode(&request); err != nil ||
+					request.URI != requestURI {
+					t.Errorf("resolve request = %+v, %v", request, err)
+				}
+				writeJSON(w, http.StatusOK, artifactv1.ResolveResponse{
+					Artifact: artifactv1.ArtifactResponse{
+						ID:        "p1",
+						Type:      "prompt",
+						TenantID:  tc.tenant,
+						ProjectID: tc.project,
+						UserID:    tc.user,
+					},
+					Version: &artifactv1.VersionResponse{
+						VersionIdentity: artifactv1.VersionIdentity{
+							ID:         "v1",
+							ArtifactID: "p1",
+							Version:    "1",
+							VersionURI: versionURI,
+						},
+						State:   artifactv1.VersionReady,
+						Payload: payload,
+					},
+				})
+			}))
+			resolved, err := store.ResolvePrompt(t.Context(), testIdentity(), requestURI)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("resolve = %v, want %v", err, tc.want)
+			}
+			if tc.want == nil &&
+				(resolved == nil || resolved.VersionURI != versionURI || resolved.Payload.CompiledTemplate != "Hello") {
+				t.Fatalf("resolved prompt = %+v", resolved)
+			}
+		})
 	}
 }
 
@@ -75,6 +195,21 @@ func TestEnsureCollectionSendsStableRequestAndIdentity(t *testing.T) {
 	}
 	if collectionKey("agent-1") == collectionKey("agent-2") {
 		t.Fatal("collection key must distinguish agents")
+	}
+}
+
+func TestEnsureCollectionAcceptsDigitPrefixedAgentID(t *testing.T) {
+	const agentID = "1a23b45"
+	store := newTestStore(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body artifactv1.CreateArtifactRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+			body.Name != "agent-"+agentID || body.RequestKey != collectionKey(agentID) {
+			t.Errorf("create collection request: %+v, %v", body, err)
+		}
+		writeJSON(w, http.StatusCreated, map[string]string{"id": "collection"})
+	}))
+	if id, err := store.EnsureCollection(t.Context(), testIdentity(), agentID); err != nil || id != "collection" {
+		t.Fatalf("ensure collection: %q, %v", id, err)
 	}
 }
 

@@ -31,6 +31,7 @@ type Authentication struct {
 	Ops          []core.HandlerFunc
 	Propagation  []core.HandlerFunc
 	Callback     []core.HandlerFunc
+	TenantRead   access.TenantReadCheck
 	ProjectRead  access.ProjectReadCheck
 	ProjectWrite access.ProjectWriteCheck
 }

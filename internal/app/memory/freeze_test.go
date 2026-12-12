@@ -26,7 +26,8 @@ func TestArchivedMemoryFreezesOnlyActivatedContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := agent.AgentConfig{
-		Model: agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 5,
+		Prompt: &agent.PromptSpec{Inline: "System instructions."},
+		Model:  agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 5,
 	}
 	record := table.Agent{
 		ID: durable.NewID(), TenantID: scope.Tenant, OwnerID: scope.Owner,

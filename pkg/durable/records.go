@@ -43,6 +43,7 @@ func runFromRow(r table.Run) *Run {
 		OwnerID:                 r.OwnerID,
 		SessionID:               r.SessionID,
 		TraceParent:             r.TraceParent,
+		RoutingBucket:           r.RoutingBucket,
 		Spec:                    Spec(r.Spec),
 		ContextSnapshot:         execution.ContextSnapshot(r.ContextSnapshot),
 		State:                   r.State,

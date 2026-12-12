@@ -149,7 +149,7 @@ func TestCompileRunSpecClonesAttachmentAndModelInputs(t *testing.T) {
 	modalities := []string{"image"}
 	attachments := []Attachment{{Name: "original"}}
 	config := agent.AgentConfig{Model: agent.ModelSpec{InputModalities: modalities}}
-	spec := CompileRunSpec(config, "agent", 1, "query", nil, nil, attachments...)
+	spec := CompileRunSpec(config, "agent", 1, "query", "", nil, nil, nil, attachments...)
 	sub := CloneSubAgents([]SubAgentSnapshot{{Model: config.Model}})
 	modalities[0] = "video"
 	attachments[0].Name = "changed"

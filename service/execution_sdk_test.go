@@ -64,6 +64,7 @@ func TestSDKTrustedApplicationExecution(t *testing.T) {
 		ctx, &sdk.CreateAgentRequest{
 			Name: "Coding",
 			Config: sdk.AgentConfig{
+				Prompt:     &sdk.PromptSpec{Inline: "System instructions."},
 				Model:      sdk.ModelSpec{Name: "model", BaseURL: "http://model.test/v1"},
 				MCPServers: servers,
 				MaxTurns:   3,

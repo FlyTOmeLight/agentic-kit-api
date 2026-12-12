@@ -15,27 +15,38 @@ func CompileRunSpec(
 	agentID string,
 	version int64,
 	query string,
+	systemPrompt string,
+	promptManifest *PromptManifest,
 	scope *workspace.Scope,
 	filesystem *FilesystemBinding,
 	attachments ...Attachment,
 ) Spec {
 	return Spec{
-		Attachments:   slices.Clone(attachments),
-		PricingFrozen: true,
-		AgentID:       agentID,
-		ConfigVersion: strconv.FormatInt(version, 10),
-		Query:         query,
-		SystemPrompt:  config.SystemPrompt,
-		Model:         cloneModel(config.Model),
-		Tools:         cloneTools(config.Tools),
-		MCPServers:    cloneMCPServers(config.MCPServers),
-		Toolsets:      slices.Clone(config.Toolsets),
-		Browser:       agent.CloneBrowserPolicy(config.Browser),
-		MaxTurns:      config.MaxTurns,
-		SelfDelegate:  config.SelfDelegate,
-		Scope:         clonePointer(scope),
-		Filesystem:    clonePointer(filesystem),
+		Attachments:    slices.Clone(attachments),
+		PricingFrozen:  true,
+		AgentID:        agentID,
+		ConfigVersion:  strconv.FormatInt(version, 10),
+		Query:          query,
+		SystemPrompt:   systemPrompt,
+		PromptManifest: ClonePromptManifest(promptManifest),
+		Model:          cloneModel(config.Model),
+		Tools:          cloneTools(config.Tools),
+		MCPServers:     cloneMCPServers(config.MCPServers),
+		Toolsets:       slices.Clone(config.Toolsets),
+		Browser:        agent.CloneBrowserPolicy(config.Browser),
+		MaxTurns:       config.MaxTurns,
+		SelfDelegate:   config.SelfDelegate,
+		Scope:          clonePointer(scope),
+		Filesystem:     clonePointer(filesystem),
 	}
+}
+
+func ClonePromptManifest(manifest *PromptManifest) *PromptManifest {
+	cloned := clonePointer(manifest)
+	if cloned != nil {
+		cloned.SnippetURIs = slices.Clone(cloned.SnippetURIs)
+	}
+	return cloned
 }
 
 func CloneSkills(skills []SkillSnapshot) []SkillSnapshot {
@@ -50,6 +61,7 @@ func CloneSubAgents(subAgents []SubAgentSnapshot) []SubAgentSnapshot {
 	cloned := slices.Clone(subAgents)
 	for index := range cloned {
 		sub := &cloned[index]
+		sub.PromptManifest = ClonePromptManifest(sub.PromptManifest)
 		sub.PricingSnapshot = clonePointer(sub.PricingSnapshot)
 		if sub.PricingSnapshot != nil {
 			sub.PricingSnapshot.CachedInputPerMillion = clonePointer(

@@ -5,6 +5,7 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -107,6 +108,32 @@ type SubAgentSpec struct {
 	Description string `json:"description"`
 	AgentID     string `json:"agentID"`
 	Version     int64  `json:"version,omitempty"`
+
+	// Prompt overrides the referenced Agent version's prompt for this name.
+	Prompt *PromptSpec `json:"prompt,omitempty"`
+}
+
+type PromptSpec struct {
+	Inline      string         `json:"inline,omitempty"`
+	ArtifactURI string         `json:"artifactURI,omitempty"`
+	Defaults    map[string]any `json:"defaults,omitempty"`
+}
+
+func ClonePromptSpec(prompt *PromptSpec) *PromptSpec {
+	if prompt == nil {
+		return nil
+	}
+	cloned := *prompt
+	cloned.Defaults = maps.Clone(prompt.Defaults)
+	for name, value := range cloned.Defaults {
+		switch values := value.(type) {
+		case []string:
+			cloned.Defaults[name] = slices.Clone(values)
+		case []any:
+			cloned.Defaults[name] = slices.Clone(values)
+		}
+	}
+	return &cloned
 }
 
 type SkillRef struct {
@@ -151,7 +178,7 @@ func RequiresFilesystem(toolsets []string) bool {
 type AgentConfig struct {
 	Browser      *BrowserPolicy  `json:"browser,omitempty"`
 	Toolsets     []string        `json:"toolsets,omitempty"`
-	SystemPrompt string          `json:"systemPrompt"`
+	Prompt       *PromptSpec     `json:"prompt" binding:"required"`
 	Model        ModelSpec       `json:"model"`
 	Tools        []ToolSpec      `json:"tools,omitempty"`
 	MCPServers   []MCPServerSpec `json:"mcpServers,omitempty"`

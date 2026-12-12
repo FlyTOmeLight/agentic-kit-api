@@ -189,6 +189,7 @@ ready:
 		ctx, &sdk.CreateAgentRequest{
 			Name: "framework",
 			Config: sdk.AgentConfig{
+				Prompt:   &sdk.PromptSpec{Inline: "System instructions."},
 				Model:    sdk.ModelSpec{Name: "test", BaseURL: "http://localhost:11434/v1"},
 				MaxTurns: 5,
 			},

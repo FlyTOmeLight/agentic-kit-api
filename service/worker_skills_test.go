@@ -85,6 +85,14 @@ func (s *stubWorkerSkillArtifact) ReadSkillFile(
 
 func (*stubWorkerSkillArtifact) Close() error { return nil }
 
+func (*stubWorkerSkillArtifact) ResolvePrompt(
+	context.Context,
+	client.Identity,
+	string,
+) (*client.ResolvedPrompt, error) {
+	panic("unexpected prompt resolution")
+}
+
 func TestWorkerSkillReadRoute(t *testing.T) {
 	// Route must not be mounted when Authentication.Worker is empty.
 	disabled := NewRouter(t, nil, nil, nil)
@@ -110,9 +118,9 @@ func TestWorkerSkillReadRoute(t *testing.T) {
 
 	const versionURI = "artifact://tenant/projects/proj-1/artifacts/agent-skill/s1/versions/v1"
 	cfg := agent.AgentConfig{
-		SystemPrompt: "sys",
-		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-		MaxTurns:     3,
+		Prompt:   &agent.PromptSpec{Inline: "sys"},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 3,
 		Skills: []agent.SkillRef{{
 			Name:        "go-review",
 			ArtifactURI: versionURI,
@@ -162,7 +170,7 @@ func TestWorkerSkillReadRoute(t *testing.T) {
 		"req-route-skill",
 		"hello",
 		nil,
-		time.Hour,
+		nil, nil, time.Hour,
 		3,
 		memory.SelectionOff,
 		memory.RecallFilter{},

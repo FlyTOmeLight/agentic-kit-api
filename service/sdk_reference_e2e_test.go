@@ -51,6 +51,7 @@ func TestSDKReferenceEndToEndWorkflow(t *testing.T) {
 
 	agent, err := api.Agents.Create(ctx, &sdk.CreateAgentRequest{
 		Name: "SDK Reference", Config: sdk.AgentConfig{
+			Prompt:   &sdk.PromptSpec{Inline: "System instructions."},
 			MaxTurns: 8,
 			Model: sdk.ModelSpec{
 				Name:            "reference-multimodal",

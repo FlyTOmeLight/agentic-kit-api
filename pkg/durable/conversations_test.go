@@ -22,7 +22,7 @@ func TestPublishedSnapshotsAndConversationHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := cfg
-	changed.SystemPrompt = "version two"
+	changed.Prompt = &PromptSpec{Inline: "version two"}
 	changed.Model.Name = "new-model"
 	updated := updateAgentFixture(t, s, "owner", session.AgentID, "new name", 1, changed)
 	if updated.Revision != 2 {

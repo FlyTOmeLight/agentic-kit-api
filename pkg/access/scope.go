@@ -13,6 +13,15 @@ type ProjectReadCheck func(ctx context.Context, userID string, scope Scope) (boo
 
 type ProjectWriteCheck func(ctx context.Context, userID string, scope Scope) (bool, error)
 
+type TenantReadCheck func(ctx context.Context, userID, tenantID string) (bool, error)
+
+type tenantReadKey struct{}
+
+type tenantRead struct {
+	userID   string
+	tenantID string
+}
+
 type projectReadKey struct{}
 
 type projectRead struct {
@@ -27,6 +36,15 @@ func WithScope(ctx context.Context, scope Scope) context.Context {
 func FromContext(ctx context.Context) (Scope, bool) {
 	scope, ok := ctx.Value(scopeKey{}).(Scope)
 	return scope, ok
+}
+
+func WithTenantRead(ctx context.Context, userID, tenantID string) context.Context {
+	return context.WithValue(ctx, tenantReadKey{}, tenantRead{userID: userID, tenantID: tenantID})
+}
+
+func HasTenantRead(ctx context.Context, userID, tenantID string) bool {
+	grant, ok := ctx.Value(tenantReadKey{}).(tenantRead)
+	return ok && userID != "" && tenantID != "" && grant.userID == userID && grant.tenantID == tenantID
 }
 
 func WithProjectRead(ctx context.Context, userID string, scope Scope) context.Context {

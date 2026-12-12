@@ -37,6 +37,7 @@ func (h *Controller) health(c *core.Context) { c.JSON(200, map[string]string{"st
 // submitExecution 提交执行任务。
 // @Summary 提交执行任务
 // @Tags Run
+// @Description spec.promptVariables 为本轮主 Agent 变量，spec.subAgentPromptVariables 按子 Agent 的 name 传入。
 // @Accept json
 // @Produce json
 // @Security BearerAuth

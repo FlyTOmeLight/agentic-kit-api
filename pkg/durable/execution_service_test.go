@@ -105,9 +105,9 @@ func TestApplicationExecutionSnapshotAndFencing(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	cfg := AgentConfig{
-		SystemPrompt: "published",
-		MaxTurns:     3,
-		Model:        ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
+		Prompt:   &PromptSpec{Inline: "published"},
+		MaxTurns: 3,
+		Model:    ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
 	}
 	agent := createAgentFixture(t, s, "coding", "Coding", cfg)
 	version := publishAgentFixture(t, s, "coding", agent.ID, agent.Revision)

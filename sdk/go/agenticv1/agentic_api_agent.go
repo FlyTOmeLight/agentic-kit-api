@@ -21,6 +21,8 @@ const (
 
 type AgentConfig = agent.AgentConfig
 
+type PromptSpec = agent.PromptSpec
+
 type Agent = agent.Agent
 
 type AgentVersion = agent.AgentVersion

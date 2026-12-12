@@ -211,7 +211,7 @@ func TestGoalIterationKeepsFilesFromOnlyTheRestoredSandboxChain(t *testing.T) {
 				id,
 				version,
 				"source",
-				nil,
+				"", nil, nil,
 				&FilesystemBinding{
 					Provider:             "Sandbox",
 					URL:                  "http://sandbox.test",

@@ -18,9 +18,9 @@ func TestApplicationsReusePublishedAgentsAndTaskConversations(t *testing.T) {
 			s := testStore(t)
 			ctx := context.Background()
 			cfgV1 := AgentConfig{
-				SystemPrompt: "v1",
-				Model:        ModelSpec{Name: "local", BaseURL: "http://model.test/v1"},
-				MaxTurns:     20,
+				Prompt:   &PromptSpec{Inline: "v1"},
+				Model:    ModelSpec{Name: "local", BaseURL: "http://model.test/v1"},
+				MaxTurns: 20,
 			}
 			a := createAgentFixture(t, s, "app", name, cfgV1)
 			req := sdk.ExecutionSpec{
@@ -49,7 +49,7 @@ func TestApplicationsReusePublishedAgentsAndTaskConversations(t *testing.T) {
 				t.Fatalf("overlap: %v", err)
 			}
 			changed := cfgV1
-			changed.SystemPrompt = "v2"
+			changed.Prompt = &PromptSpec{Inline: "v2"}
 			updated := updateAgentFixture(t, s, "app", a.ID, name, a.Revision, changed)
 			publishAgentFixture(t, s, "app", a.ID, updated.Revision)
 			replay, created, err := submitExecutionFixture(t, s, "app", "round1", req, time.Minute, cfgV1)

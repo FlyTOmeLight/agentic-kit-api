@@ -24,7 +24,7 @@ func TestAgentEditingAndPersistentSessions(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil {
 		t.Fatal(err)
 	}
-	a.Draft.SystemPrompt = "new prompt"
+	a.Draft.Prompt.Inline = "new prompt"
 	a.Draft.Tools = []durable.ToolSpec{
 		{
 			Name:           "deliver",
@@ -54,7 +54,7 @@ func TestAgentEditingAndPersistentSessions(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
-	if v.Number != 2 || v.Config.SystemPrompt != "new prompt" || len(v.Config.Tools) != 1 ||
+	if v.Number != 2 || v.Config.Prompt.Inline != "new prompt" || len(v.Config.Tools) != 1 ||
 		!v.Config.Tools[0].ReturnDirectly || !reflect.DeepEqual(v.Config.MCPServers, a.Draft.MCPServers) {
 		t.Fatalf("version=%+v", v)
 	}
@@ -141,7 +141,7 @@ func TestConfigurationInputValidation(t *testing.T) {
 	)
 	for _, tc := range []struct{ method, path, body, code string }{
 		{method: "POST", path: "/v1/agents", body: `{"name":"agent","config":{"maxTurns":5}}`, code: "InvalidParameter"},
-		{method: "POST", path: "/v1/agents", body: `{"name":"agent","config":{"model":{"name":"test","baseURL":"file:///etc/passwd"},"maxTurns":5}}`, code: "InvalidParameter"},
+		{method: "POST", path: "/v1/agents", body: `{"name":"agent","config":{"prompt":{"inline":"Assist the user."},"model":{"name":"test","baseURL":"file:///etc/passwd"},"maxTurns":5}}`, code: "InvalidParameter"},
 		{method: "POST", path: "/v1/sessions/s/messages", body: `{"query":"hello","agentID":"other"}`, code: "InvalidParameter"},
 		{method: "GET", path: "/v1/agents?limit=0", body: "", code: "InvalidParameter"},
 		{method: "GET", path: "/v1/sessions?limit=101", body: "", code: "InvalidParameter"},

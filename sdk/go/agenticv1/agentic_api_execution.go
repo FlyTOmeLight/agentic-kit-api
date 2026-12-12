@@ -20,6 +20,8 @@ type RunAttachmentAccess struct {
 
 type Scope = workspace.Scope
 
+// ExecutionSpec selects a published Agent version and passes this round's
+// PromptVariables and SubAgentPromptVariables to it.
 type ExecutionSpec = execution.ExecutionSpec
 
 type SubmitExecutionRequest struct {

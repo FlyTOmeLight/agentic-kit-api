@@ -241,7 +241,9 @@ func execute(ctx context.Context, opt options, userToken, opsToken string) error
 
 func runConversation(ctx context.Context, client *sdk.Client, opt options) error {
 	config := sdk.AgentConfig{
-		SystemPrompt: "Analyze the attachments. Use ask_for_clarification to ask which audience the summary is for.",
+		Prompt: &sdk.PromptSpec{
+			Inline: "Analyze the attachments. Use ask_for_clarification to ask which audience the summary is for.",
+		},
 		Model: sdk.ModelSpec{
 			Name: opt.model, BaseURL: opt.modelURL, APIKeyEnv: opt.modelKeyEnv, Stream: new(true),
 			InputModalities: []string{"text", "image", "document"},
@@ -259,7 +261,7 @@ func runConversation(ctx context.Context, client *sdk.Client, opt options) error
 		},
 	}
 	if opt.reviewToolURL != "" {
-		config.SystemPrompt += " After clarification, call the submit_summary tool with your draft."
+		config.Prompt.Inline += " After clarification, call the submit_summary tool with your draft."
 		config.Tools = append(config.Tools, sdk.ToolSpec{
 			Name:        "submit_summary",
 			Description: "Submit a draft to the demo review tool",

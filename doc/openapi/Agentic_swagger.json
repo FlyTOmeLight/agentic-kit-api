@@ -15,6 +15,7 @@
                         "BearerAuth": []
                     }
                 ],
+                "description": "spec.promptVariables 为本轮主 Agent 变量，spec.subAgentPromptVariables 按子 Agent 的 name 传入。",
                 "consumes": [
                     "application/json"
                 ],
@@ -3918,7 +3919,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "消息与任务在同一事务创建；相同幂等标识重放返回原任务。",
+                "description": "消息与任务在同一事务创建；相同幂等标识重放返回原任务。\npromptVariables 为本轮主 Agent 变量，subAgentPromptVariables 按子 Agent 的 name 传入。",
                 "consumes": [
                     "application/json"
                 ],
@@ -4121,6 +4122,9 @@
         },
         "agent.AgentConfig": {
             "type": "object",
+            "required": [
+                "prompt"
+            ],
             "properties": {
                 "browser": {
                     "$ref": "#/definitions/agent.BrowserPolicy"
@@ -4137,6 +4141,9 @@
                 "model": {
                     "$ref": "#/definitions/agent.ModelSpec"
                 },
+                "prompt": {
+                    "$ref": "#/definitions/agent.PromptSpec"
+                },
                 "selfDelegate": {
                     "type": "boolean"
                 },
@@ -4151,9 +4158,6 @@
                     "items": {
                         "$ref": "#/definitions/agent.SubAgentSpec"
                     }
-                },
-                "systemPrompt": {
-                    "type": "string"
                 },
                 "tools": {
                     "type": "array",
@@ -4266,6 +4270,21 @@
                 }
             }
         },
+        "agent.PromptSpec": {
+            "type": "object",
+            "properties": {
+                "artifactURI": {
+                    "type": "string"
+                },
+                "defaults": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "inline": {
+                    "type": "string"
+                }
+            }
+        },
         "agent.SkillRef": {
             "type": "object",
             "properties": {
@@ -4294,6 +4313,10 @@
                 },
                 "name": {
                     "type": "string"
+                },
+                "prompt": {
+                    "description": "Prompt overrides the referenced Agent version's prompt for this name.",
+                    "$ref": "#/definitions/agent.PromptSpec"
                 },
                 "version": {
                     "type": "integer"
@@ -4395,6 +4418,9 @@
         },
         "agenticv1.AgentConfig": {
             "type": "object",
+            "required": [
+                "prompt"
+            ],
             "properties": {
                 "browser": {
                     "$ref": "#/definitions/agent.BrowserPolicy"
@@ -4411,6 +4437,9 @@
                 "model": {
                     "$ref": "#/definitions/agent.ModelSpec"
                 },
+                "prompt": {
+                    "$ref": "#/definitions/agent.PromptSpec"
+                },
                 "selfDelegate": {
                     "type": "boolean"
                 },
@@ -4425,9 +4454,6 @@
                     "items": {
                         "$ref": "#/definitions/agent.SubAgentSpec"
                     }
-                },
-                "systemPrompt": {
-                    "type": "string"
                 },
                 "tools": {
                     "type": "array",
@@ -4618,6 +4644,10 @@
                     "description": "GoalID optionally binds the run to a durable goal. The goal must exist\nand be Active; the run is bound atomically at accept time.",
                     "type": "string"
                 },
+                "promptVariables": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "query": {
                     "type": "string"
                 },
@@ -4626,6 +4656,14 @@
                 },
                 "sessionID": {
                     "type": "string"
+                },
+                "subAgentPromptVariables": {
+                    "description": "SubAgentPromptVariables is keyed by SubAgentSpec.Name.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
                 }
             }
         },
@@ -5031,8 +5069,20 @@
                 "memoryFilter": {
                     "$ref": "#/definitions/agenticv1.MemoryRecallFilter"
                 },
+                "promptVariables": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "query": {
                     "type": "string"
+                },
+                "subAgentPromptVariables": {
+                    "description": "SubAgentPromptVariables is keyed by SubAgentSpec.Name.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
                 }
             }
         },

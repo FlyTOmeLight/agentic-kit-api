@@ -29,14 +29,14 @@ func (s *Service) authorizeSkillAccess(
 	ctx context.Context,
 	identity client.Identity,
 	owner string,
-	alreadyAuthorized bool,
 ) (context.Context, error) {
-	if alreadyAuthorized {
-		return ctx, nil
-	}
 	scope, verified := access.FromContext(ctx)
-	if !verified || scope.TenantID == "" || owner == "" || !matchesArtifactIdentity(identity, owner, scope) {
+	if !verified || scope.TenantID == "" || scope.ProjectID == "" || owner == "" ||
+		!matchesArtifactIdentity(identity, owner, scope) {
 		return ctx, memory.ErrForbidden
+	}
+	if access.HasProjectRead(ctx, owner, scope) {
+		return ctx, nil
 	}
 	return s.authorizeProjectRecall(ctx, owner, scope)
 }

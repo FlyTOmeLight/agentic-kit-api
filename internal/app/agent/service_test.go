@@ -14,8 +14,10 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/client"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/testdb"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/memory"
 )
 
 var sharedTestSchema testdb.SharedSchema[*durable.Store]
@@ -77,19 +79,131 @@ func testService(t *testing.T) (*service, *fakeArtifactStore) {
 	}
 	store := sharedTestSchema.Reset(t, dsn, openSharedTestStore)
 	fake := newFakeArtifactStore()
-	return NewService(store.DB(), fake).(*service), fake
+	return NewService(store.DB(), fake, false, nil, nil).(*service), fake
 }
 
 func testConfig(prompt string) durable.AgentConfig {
 	return durable.AgentConfig{
-		SystemPrompt: prompt,
-		Model:        durable.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
-		MaxTurns:     5,
+		Prompt:   &durable.PromptSpec{Inline: prompt},
+		Model:    durable.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
+		MaxTurns: 5,
 	}
 }
 
 func testIdentity() client.Identity {
 	return client.Identity{TenantID: "tenant-1"}
+}
+
+func TestPublishAgentPreflightsSharedAndProjectPrompts(t *testing.T) {
+	const tenant, project, owner = "tenant-1", "project-1", "owner"
+	const shared = "artifact://tenant-1/artifacts/prompt/shared/aliases/production"
+	const projectVersion = "artifact://tenant-1/projects/project-1/artifacts/prompt/project/versions/v1"
+	s, fake := testService(t)
+	scope := access.Scope{TenantID: tenant, ProjectID: project}
+	ctx := access.WithScope(t.Context(), scope)
+	identity := client.Identity{TenantID: tenant, ProjectID: new(project), PropagatedUserID: owner}
+	allowed, tenantAllowed, missing := false, true, false
+	readChecks, tenantChecks, resolves := 0, 0, 0
+	s.projectRead = func(_ context.Context, user string, checked access.Scope) (bool, error) {
+		readChecks++
+		return allowed && user == owner && checked == scope, nil
+	}
+	canReadTenant := func(_ context.Context, user, checkedTenant string) (bool, error) {
+		tenantChecks++
+		return tenantAllowed && user == owner && checkedTenant == tenant, nil
+	}
+	fake.resolvePrompt = func(ctx context.Context, _ client.Identity, uri string) (*client.ResolvedPrompt, error) {
+		resolves++
+		if uri == shared && !access.HasTenantRead(ctx, owner, tenant) {
+			t.Error("shared prompt resolved without a tenant grant")
+		}
+		if uri == shared && missing {
+			return nil, agent.ErrNotFound
+		}
+		return &client.ResolvedPrompt{}, nil
+	}
+	config := testConfig("inline")
+	config.Prompt = &agent.PromptSpec{ArtifactURI: shared}
+	config.SubAgents = []agent.SubAgentSpec{
+		{
+			Name:        "review",
+			Description: "Review",
+			AgentID:     "child",
+			Prompt:      &agent.PromptSpec{ArtifactURI: shared},
+		},
+	}
+	if _, err := s.CreateAgent(t.Context(), owner, "unverified", config); !errors.Is(err, agent.ErrInvalid) {
+		t.Fatalf("unverified tenant draft = %v", err)
+	}
+	if _, err := s.CreateAgent(ctx, owner, "missing tenant checker", config); !errors.Is(err, memory.ErrForbidden) {
+		t.Fatalf("shared prompt without tenant checker = %v", err)
+	}
+	s.tenantRead = canReadTenant
+	draft, err := s.CreateAgent(ctx, owner, "shared prompts", config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenantAllowed = false
+	if _, err := s.PublishAgent(
+		ctx,
+		identity,
+		owner,
+		draft.ID,
+		draft.Revision,
+	); !errors.Is(
+		err,
+		memory.ErrForbidden,
+	) {
+		t.Fatalf("publish after tenant read revoked = %v", err)
+	}
+	if resolves != 1 || fake.publishes != 0 {
+		t.Fatalf("denied preflight resolved %d prompts and published %d versions", resolves-1, fake.publishes)
+	}
+	tenantAllowed = true
+	missing = true
+	if _, err := s.PublishAgent(ctx, identity, owner, draft.ID, draft.Revision); !errors.Is(err, agent.ErrInvalid) {
+		t.Fatalf("publish with missing shared alias = %v", err)
+	}
+	missing = false
+	if _, err := s.PublishAgent(ctx, identity, owner, draft.ID, draft.Revision); err != nil {
+		t.Fatalf("publish with shared prompts = %v", err)
+	}
+	if tenantChecks != 4 || readChecks != 0 || resolves != 3 {
+		t.Fatalf(
+			"shared prompt preflight checked tenant %d times, project %d times and resolved %d times",
+			tenantChecks,
+			readChecks,
+			resolves,
+		)
+	}
+
+	config.SubAgents[0].Prompt = &agent.PromptSpec{ArtifactURI: projectVersion}
+	allowed = true
+	draft, err = s.UpdateAgent(ctx, owner, draft.ID, draft.Name, draft.Revision, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed = false
+	if _, err := s.PublishAgent(
+		ctx,
+		identity,
+		owner,
+		draft.ID,
+		draft.Revision,
+	); !errors.Is(
+		err,
+		memory.ErrForbidden,
+	) {
+		t.Fatalf("publish with project prompt and denied project read = %v", err)
+	}
+	if readChecks != 2 || resolves != 5 || fake.publishes != 1 {
+		t.Fatalf(
+			"mixed preflight: project checks=%d resolves=%d publishes=%d",
+			readChecks,
+			resolves,
+			fake.publishes,
+		)
+	}
 }
 
 func TestUpdateAndPublishRejectSelfReference(t *testing.T) {
@@ -150,7 +264,7 @@ func TestPublishUploadsBodyOnceAndReplaysRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, err := s.PublishAgent(ctx, testIdentity(), "owner", a.ID, a.Revision)
-	if err != nil || first.Number != 1 || first.Config.SystemPrompt != "v1" {
+	if err != nil || first.Number != 1 || first.Config.Prompt.Inline != "v1" {
 		t.Fatalf("first publish: %+v %v", first, err)
 	}
 	repeat, err := s.PublishAgent(ctx, testIdentity(), "owner", a.ID, a.Revision)
@@ -165,7 +279,7 @@ func TestPublishUploadsBodyOnceAndReplaysRevision(t *testing.T) {
 		t.Fatal("remote body missing")
 	}
 	var stored agent.AgentConfig
-	if err = json.Unmarshal(payload, &stored); err != nil || stored.SystemPrompt != "v1" {
+	if err = json.Unmarshal(payload, &stored); err != nil || stored.Prompt.Inline != "v1" {
 		t.Fatalf("payload: %s %v", payload, err)
 	}
 	var count int64
@@ -304,7 +418,7 @@ func TestAgentVersionReadsRemoteBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := s.AgentVersion(ctx, testIdentity(), "owner", a.ID, 1)
-	if err != nil || version.Config.SystemPrompt != "frozen" {
+	if err != nil || version.Config.Prompt.Inline != "frozen" {
 		t.Fatalf("version body: %+v %v", version, err)
 	}
 	if _, err = s.AgentVersion(ctx, testIdentity(), "other", a.ID, 1); !errors.Is(err, agent.ErrNotFound) {
@@ -335,7 +449,7 @@ func TestPublishWithoutTenantIsUnavailable(t *testing.T) {
 
 func TestBrowserGateCoversAgentLifecycle(t *testing.T) {
 	closed, fake := testService(t)
-	open := NewService(closed.db, fake, true)
+	open := NewService(closed.db, fake, true, nil, nil)
 	ctx := context.Background()
 	cfg := testConfig("browser")
 	cfg.Toolsets = []string{agent.ToolsetBrowser}

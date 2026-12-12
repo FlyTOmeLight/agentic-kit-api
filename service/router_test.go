@@ -716,7 +716,7 @@ func createHTTPConversation(t *testing.T, router http.Handler) durable.Session {
 		router,
 		"POST",
 		"/v1/agents",
-		`{"name":"Assistant","config":{"model":{"name":"test","baseURL":"http://localhost:11434/v1"},"maxTurns":5}}`,
+		`{"name":"Assistant","config":{"prompt":{"inline":"Assist the user."},"model":{"name":"test","baseURL":"http://localhost:11434/v1"},"maxTurns":5}}`,
 		testToken,
 		"",
 	)

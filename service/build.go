@@ -61,7 +61,8 @@ func Build(ctx context.Context, runtime *app.Runtime, cfg *Config) error {
 		return err
 	}
 	authentication := Authentication{
-		User: tenant.User(), ProjectRead: tenant.CanReadProject, ProjectWrite: tenant.CanWriteProject,
+		User: tenant.User(), TenantRead: tenant.CanReadTenant,
+		ProjectRead: tenant.CanReadProject, ProjectWrite: tenant.CanWriteProject,
 	}
 	authentication.Propagation, err = tenant.Propagation(cfg.Tenant.AllowedPropagationServices)
 	if err != nil {

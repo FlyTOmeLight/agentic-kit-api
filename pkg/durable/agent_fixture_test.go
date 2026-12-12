@@ -117,11 +117,11 @@ func publishAgentFixture(t *testing.T, s *Store, owner, id string, revision int6
 // zero fields fall back to the same defaults the removed test helper used.
 func fixtureConfig(spec Spec) AgentConfig {
 	cfg := AgentConfig{
-		SystemPrompt: spec.SystemPrompt,
-		Model:        spec.Model,
-		Tools:        spec.Tools,
-		MCPServers:   spec.MCPServers,
-		MaxTurns:     spec.MaxTurns,
+		Prompt:     &PromptSpec{Inline: spec.SystemPrompt},
+		Model:      spec.Model,
+		Tools:      spec.Tools,
+		MCPServers: spec.MCPServers,
+		MaxTurns:   spec.MaxTurns,
 	}
 	if cfg.MaxTurns == 0 {
 		cfg.MaxTurns = 5
@@ -133,6 +133,13 @@ func fixtureConfig(spec Spec) AgentConfig {
 		cfg.Model.BaseURL = "http://localhost:11434/v1"
 	}
 	return cfg
+}
+
+func fixtureInstruction(config AgentConfig) string {
+	if config.Prompt == nil {
+		return ""
+	}
+	return config.Prompt.Inline
 }
 
 // chatSessionFixture creates an agent, publishes it and opens a chat session.
@@ -161,14 +168,15 @@ func submitFixture(
 	agentID, version := sessionPublishedFixture(t, s, sessionID)
 	input, _ := json.Marshal(struct{ Session, Query string }{Session: sessionID, Query: query})
 	return s.Accept(context.Background(), execution.SubmitCommand{
-		Owner:       owner,
-		RequestKey:  key,
-		RequestHash: Hash(input),
-		TTL:         ttl,
-		MaxAttempts: maxAttempts,
-		Kind:        execution.SubmitChat,
-		SessionID:   sessionID,
-		Query:       query,
+		SystemInstruction: fixtureInstruction(config),
+		Owner:             owner,
+		RequestKey:        key,
+		RequestHash:       Hash(input),
+		TTL:               ttl,
+		MaxAttempts:       maxAttempts,
+		Kind:              execution.SubmitChat,
+		SessionID:         sessionID,
+		Query:             query,
 	}, PrepareChatSubmission(config, agentID, version, nil))
 }
 
@@ -203,13 +211,14 @@ func submitExecutionFixture(
 		TTL  time.Duration
 	}{Spec: spec, TTL: ttl})
 	return s.Accept(context.Background(), execution.SubmitCommand{
-		Owner:         owner,
-		RequestKey:    key,
-		RequestHash:   Hash(input),
-		TTL:           ttl,
-		MaxAttempts:   5,
-		Kind:          execution.SubmitApplication,
-		ExecutionSpec: spec,
-		GoalID:        spec.GoalID,
+		SystemInstruction: fixtureInstruction(config),
+		Owner:             owner,
+		RequestKey:        key,
+		RequestHash:       Hash(input),
+		TTL:               ttl,
+		MaxAttempts:       5,
+		Kind:              execution.SubmitApplication,
+		ExecutionSpec:     spec,
+		GoalID:            spec.GoalID,
 	}, PrepareApplicationSubmission(config, spec.AgentID, spec.AgentVersion, nil))
 }

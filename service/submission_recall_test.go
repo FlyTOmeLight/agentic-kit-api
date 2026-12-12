@@ -42,11 +42,12 @@ func TestApplicationActorPrivateRecall(t *testing.T) {
 	artifactServer, _ := newFakeArtifact(t)
 	artifact := newArtifactClient(t, artifactServer)
 	ctx := access.WithScope(context.Background(), access.Scope{TenantID: tenant})
-	agents := appagent.NewService(store.DB(), artifact)
+	agents := appagent.NewService(store.DB(), artifact, false, nil, nil)
 	memories := appmemory.NewService(store.DB(), nil)
 	submissions := appexec.NewService(store, artifact).WithMemoryRecaller(memories)
 	config := agent.AgentConfig{
-		Model: agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 5,
+		Prompt: &agent.PromptSpec{Inline: "System instructions."},
+		Model:  agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 5,
 	}
 	submit := func(user, actor string) (*execution.Run, error) {
 		t.Helper()
@@ -179,9 +180,10 @@ func TestApplicationActorProjectRecall(t *testing.T) {
 	memories := appmemory.NewService(store.DB(), nil)
 	submissions := appexec.NewService(store, artifact).WithMemoryRecaller(memories).
 		WithProjectReadCheck(tenantClient.CanReadProject)
-	agents := appagent.NewService(store.DB(), artifact)
+	agents := appagent.NewService(store.DB(), artifact, false, nil, nil)
 	createdAgent, err := agents.CreateAgent(ctx, owner, "recall", agent.AgentConfig{
-		Model: agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 5,
+		Prompt: &agent.PromptSpec{Inline: "System instructions."},
+		Model:  agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 5,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -301,12 +303,13 @@ func TestProjectChatRecallChecksSessionAndCurrentGrant(t *testing.T) {
 	store := durableTestStore(t)
 	artifactServer, _ := newFakeArtifact(t)
 	artifact := newArtifactClient(t, artifactServer)
-	agents := appagent.NewService(store.DB(), artifact)
+	agents := appagent.NewService(store.DB(), artifact, false, nil, nil)
 	scope := access.Scope{TenantID: tenant, ProjectID: project}
 	ctx := access.WithScope(context.Background(), scope)
 	identity := client.Identity{TenantID: tenant, ProjectID: &scope.ProjectID, PropagatedUserID: owner}
 	createdAgent, err := agents.CreateAgent(ctx, owner, "recall", agent.AgentConfig{
-		Model: agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 5,
+		Prompt: &agent.PromptSpec{Inline: "System instructions."},
+		Model:  agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 5,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +330,7 @@ func TestProjectChatRecallChecksSessionAndCurrentGrant(t *testing.T) {
 	submit := func(ctx context.Context, key string) (*execution.Run, bool, error) {
 		return submissions.SubmitChat(
 			ctx, identity, owner, session.ID, key, "editor", nil,
-			time.Hour, 3, memory.SelectionRecall, memory.RecallFilter{},
+			nil, nil, time.Hour, 3, memory.SelectionRecall, memory.RecallFilter{},
 		)
 	}
 	first, created, err := submit(ctx, "recall")
@@ -367,10 +370,11 @@ func TestSubmissionRecallQueryAndFilterReplay(t *testing.T) {
 			store := durableTestStore(t)
 			artifactServer, _ := newFakeArtifact(t)
 			artifact := newArtifactClient(t, artifactServer)
-			agents := appagent.NewService(store.DB(), artifact)
+			agents := appagent.NewService(store.DB(), artifact, false, nil, nil)
 			ctx := access.WithScope(context.Background(), access.Scope{TenantID: "tenant"})
 			identity := client.Identity{TenantID: "tenant", PropagatedUserID: "owner"}
 			config := agent.AgentConfig{
+				Prompt:   &agent.PromptSpec{Inline: "System instructions."},
 				Model:    agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
 				MaxTurns: 5,
 			}
@@ -420,7 +424,7 @@ func TestSubmissionRecallQueryAndFilterReplay(t *testing.T) {
 				}
 				return submissions.SubmitChat(
 					ctx, identity, "owner", session.ID, "recall-key", spec.Query, nil,
-					time.Hour, 3, memory.SelectionRecall, filter,
+					nil, nil, time.Hour, 3, memory.SelectionRecall, filter,
 				)
 			}
 			filter := memory.RecallFilter{Terms: []string{"editor"}, MaxEntries: 2}

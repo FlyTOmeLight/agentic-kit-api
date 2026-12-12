@@ -24,6 +24,7 @@ func TestSubmissionFreezesPricing(t *testing.T) {
 				store := tenantTestStore(t)
 				ctx := access.WithScope(context.Background(), access.Scope{TenantID: "tenant"})
 				config := agent.AgentConfig{
+					Prompt:   &agent.PromptSpec{Inline: "System instructions."},
 					Model:    agent.ModelSpec{Name: "model", BaseURL: "http://model.test/v1"},
 					MaxTurns: 5,
 				}
@@ -94,7 +95,7 @@ func TestSubmissionFreezesPricing(t *testing.T) {
 							session.ID,
 							key,
 							"query", nil,
-							time.Minute,
+							nil, nil, time.Minute,
 							3,
 							memory.SelectionOff,
 							memory.RecallFilter{},

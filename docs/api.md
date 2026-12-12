@@ -38,7 +38,11 @@ Go 请求与响应类型统一定义在 [sdk](../sdk/go/agenticv1)，调用方�
 | POST /v1/memory-proposals/{id}/approve | 批准并开始生效 | 可选 note、必填的 Idempotency-Key header |
 | POST /v1/memory-proposals/{id}/reject | 驳回或撤回待审提议 | 可选 note、必填的 Idempotency-Key header |
 
-config 包括 systemPrompt、model、tools、mcpServers、skills、toolsets、maxTurns、subAgents 和 selfDelegate，不接受 query/history/agentID/configVersion。模型配置与工具字段见 [创建请求样例](../examples/agents/agents.example.json)。模型地址必须是 HTTP(S)，maxTurns 为 1～100。静态工具名称不能重复或以 `mcp__` 开头，`delegate_subagent`、`read_step_result` 和 `load_skill` 为系统保留名。parameters 必须为 object 类型 JSON Schema，policy 必须显式提供。工具可设置 `returnDirectly: true`，成功时 worker 直接返回工具结果并结束本轮，失败时将错误结果交给模型处理。此设置随 Agent 发布版本和 Run 快照冻结。静态工具 `kind` 仅接受空字符串或 `HTTP`，`AppForgeMCP`、`AppForgeOpenAPI` 及其他未知 kind 一律拒绝。`ask_for_clarification` 必须为 `ReadOnly`，kind 为空或 `HTTP`，URL 字段可不填。
+config 包括 prompt、model、tools、mcpServers、skills、toolsets、maxTurns、subAgents 和 selfDelegate，不接受 query/history/agentID/configVersion。模型配置与工具字段见 [创建请求样例](../examples/agents/agents.example.json)。模型地址必须是 HTTP(S)，maxTurns 为 1～100。静态工具名称不能重复或以 `mcp__` 开头，`delegate_subagent`、`read_step_result` 和 `load_skill` 为系统保留名。parameters 必须为 object 类型 JSON Schema，policy 必须显式提供。工具可设置 `returnDirectly: true`，成功时 worker 直接返回工具结果并结束本轮，失败时将错误结果交给模型处理。此设置随 Agent 发布版本和 Run 快照冻结。静态工具 `kind` 仅接受空字符串或 `HTTP`，`AppForgeMCP`、`AppForgeOpenAPI` 及其他未知 kind 一律拒绝。`ask_for_clarification` 必须为 `ReadOnly`，kind 为空或 `HTTP`，URL 字段可不填。
+
+`prompt.inline` 与 `prompt.artifactURI` 必须且只能填写一个。内联模式使用原文，不接受默认变量或运行变量。Agent 和子 Agent 可引用同租户共享的 `artifact://<tenantID>/artifacts/prompt/<artifactID>/…`，或当前项目共享的 `artifact://<tenantID>/projects/<projectID>/artifacts/prompt/<artifactID>/…`。两种 URI 都须指向 `prompt/v1` 文本的不可变版本 `versions/<versionID>`，或 `aliases/{staging|preview|production}`。`prompt.defaults` 可提供字符串、数字、布尔值或字符串数组。
+
+配置预检和新 Run 提交会按 Prompt URI 核验当前用户的租户或项目 `read` 权限，校验先于缓存读取和远端解析。租户级 Prompt 要求 Forge 服务端 v0.14.0 或更高版本，以支持 `CheckAccess` 的空 `project_id`。项目 Skill 有独立的项目读权限检查。
 
 `mcpServers` 是可选的标准 MCP Streamable HTTP 服务列表，最多 16 项。API 将服务配置随发布版本冻结到聊天和受信任应用的 Run 快照中。使用 MCP 不要求配置 `Filesystem`。
 
@@ -68,9 +72,13 @@ Agent 创建时 revision=1，编辑成功递增 revision。编辑或发布携带
 
 已发布的 `AgentVersion.config` 来自 artifact-go 的不可变正文，本地只保存版本指针，响应形状不变。发布先完成远端写入，再复核本地 revision 并提交版本指针；远端成功而本地提交失败可能留下未引用版本，但不会占用公开版本号。远端依赖不可用时发布、版本读取和新任务提交返回 503；同一请求已接受后的幂等重放直接返回原 Run，不重新读取 artifact。
 
-artifact 出站请求统一使用 API 自身的 `Tenant.ServiceAPIKey` 作为 Bearer。`RequestIdentity` 只读取 Forge middleware 已核验的 user/tenant/project 与 RequestID；适配器将 tenant/user/可选 project 写入 `x-impersonate-target-*`，并将同一用户写入 `X-Resource-User-ID`，保持个人归属。入站 Authorization、`forge_session` Cookie、CSRF 和 Origin 均不转发，也不混用 Cookie 与 Bearer；浏览器不得持有服务凭据。缺少有效 tenant 或 actor 时，适配器在请求远端前返回依赖不可用错误，不退化为共享范围。artifact 部署须启用服务传播，并将该 key 对应的 API 服务名列入允许名单；当前发布依赖的 Artifact SDK 包含 `PropagatedUserID`。真实 Forge/artifact 联调尚未完成；入站会话示例见 [README](../README.md#调用接口)。
+artifact 出站请求统一使用 API 自身的 `Tenant.ServiceAPIKey` 作为 Bearer。`RequestIdentity` 只读取 Forge middleware 已核验的 user/tenant/project 与 RequestID；适配器将 tenant/user/可选 project 写入 `x-impersonate-target-*`。Agent 版本读写另外将同一用户写入 `X-Resource-User-ID`，保持个人归属。入站 Authorization、`forge_session` Cookie、CSRF 和 Origin 均不转发，也不混用 Cookie 与 Bearer；浏览器不得持有服务凭据。缺少有效 tenant 或 actor 时，适配器在请求远端前返回依赖不可用错误，不退化为共享范围。artifact 部署须启用服务传播，并将该 key 对应的 API 服务名列入允许名单；当前发布依赖的 Artifact SDK 包含 `PropagatedUserID`。真实 Forge/artifact 联调尚未完成；入站会话示例见 [README](../README.md#调用接口)。
 
 提交消息返回 202 和 Run；同一 tenant、owner 的相同请求编号和相同输入重试返回 200 和原任务，不重复保存用户消息，也不重放其他租户的 Run。发布新版本不改变该行为。请求编号重复但输入不同、同一会话已有活动任务、无效状态转换返回 409。
+
+消息请求可携带本轮的 `promptVariables` 和 `subAgentPromptVariables`。后者按 `subAgents[].name` 设置，允许同一个 Agent ID 的多个挂载分别接收变量。变量覆盖顺序为 Schema 默认值、配置中的 `prompt.defaults`、本轮请求变量。每轮独立校验，缺少必填项、未知字段或未知子 Agent 名返回 400，幂等键仍可用于修正后的提交。已接受的请求换用不同变量并复用幂等键返回 409。
+
+发布预检和提交时，API 核验 Prompt 所属租户。项目级 Prompt 还要求当前项目的读权限。API 使用对应的租户或项目共享身份从 artifact-go 解析资产，提交时冻结渲染文本及 `PromptManifest`。清单保存资产 ID、固定版本 URI、版本号、片段 URI 和变量摘要。别名切换影响后续提交，恢复及子 Run 继续使用已冻结的版本和文本。
 
 列表返回 `{"items":[]}`。默认 limit=50；Agent、会话、任务列表最多 100 项，按 ID 升序，after 是上一页最后一项 ID。ID 排序不代表创建时间。消息列表最多 200 项，按会话内 seq 升序，after 默认 0，下一页使用上一页最后一项 seq。Agent、会话和消息时间以 UTC RFC3339 返回。
 
@@ -131,7 +139,7 @@ Worker 可凭活动租约使用共享持久层的 `ListSessionHistory` 和 `Read
 
 ## 子 Agent 与子 Run
 
-- `subAgents` 可配置最多 10 个专职子 Agent。每项包含 `name`、`description`、`agentID` 及可选 `version`。别名在同一 Agent 内唯一，匹配 `^[a-z0-9][a-z0-9_-]{0,31}$`，`self` 保留。描述去除首尾空白后须非空，原值最多 1024 字节。`agentID` 须非空、无首尾空白且最多 128 字节。`version` 为正数时指定发布版本，省略或为 0 时在提交 Run 时解析当时的最新发布版本。
+- `subAgents` 可配置最多 10 个专职子 Agent。每项包含 `name`、`description`、`agentID` 及可选 `version` 和 `prompt`。名称在同一 Agent 内唯一，匹配 `^[a-z0-9][a-z0-9_-]{0,31}$`，`self` 保留。描述去除首尾空白后须非空，原值最多 1024 字节。`agentID` 须非空、无首尾空白且最多 128 字节。`version` 为正数时指定发布版本，省略或为 0 时在提交 Run 时解析当时的最新发布版本。填写 `prompt` 时仅覆盖该挂载的提示词配置，否则沿用引用版本的配置。
 - 编辑和发布拒绝直接自引用。聊天和应用提交按父 Agent 的 tenant 与 owner 查找每个引用，缺少 Agent 或指定版本返回 404，自动解析时尚未发布返回 409，历史版本配置不合法返回 400。API 将每个子 Agent 的版本、系统提示词、模型、静态工具、MCP、工具集、轮次上限和模型单价冻结在父 Run 快照中。已接受请求按原幂等键返回原快照。
 - `selfDelegate` 默认为 `false`。开启后，根 Run 可按本轮冻结配置派生动态子任务，委派指令进入子任务的用户输入，父系统提示词原样继承。指定专职子 Agent 时使用该子 Agent 的冻结配置。两种子 Run 均有各自的会话和上下文，深度最多一层。
 - 子 Run 排队与父 Run 进入 `WaitingExternal` 同事务提交。父 Run 的 `ChildRunSpawned` 事件提供 `stepID`、`childID`、`subAgent`、`agentID`。子 Run 到达终态时，匹配的等待步骤接收结果并重新排队。`child:` 引用由持久层保留，外部结果回调无法完成该步骤。子 Run 的查询、取消和 SSE 使用现有 `/v1/runs/{id}` 路由及子 Run ID，沿用 tenant 与 owner 鉴权。其他租户或 owner 访问返回 404。父 Run 终止会取消仍处于活动状态的子 Run。
@@ -276,7 +284,7 @@ Completed Run 的原沙箱可为 command 验收继续续租。完成事务为满
 {"spec":{"agentID":"已发布 Agent ID","agentVersion":1,"scope":{"tenantID":"t","projectID":"p","actorID":"u","taskID":"task","roundID":"round"},"query":"本轮要求"},"timeoutSeconds":1800}
 ```
 
-Agent 定义先通过 `/v1/agents` 创建、编辑与发布。应用执行必须引用明确的发布版本，不能传入 systemPrompt、model、tools 或 maxTurns。运行时读取该版本并冻结完整执行快照；不创建临时 Agent。旧的内联定义请求返回 400，不保留第二条定义路径。
+Agent 定义先通过 `/v1/agents` 创建、编辑与发布。应用执行必须引用明确的发布版本，可在 `spec` 中传入与聊天入口规则一致的 `promptVariables` 和 `subAgentPromptVariables`。系统提示词、模型、工具和轮数由发布版本决定，提交时冻结执行快照。
 
 同一 owner、tenant、project、task 复用同一个 Session；不同项目的同名 task 不共享历史。后续轮次允许选择同一 Agent 的其他已发布版本，但不能在同一任务中更换 Agent 身份。同一会话已有活动 Run 时返回 409。上下文策略与普通聊天一致。
 

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	artifactv1 "github.com/FlyTOmeLight/artifact-go/sdk/go/artifactv1"
+	"github.com/FlyTOmeLight/prompt-studio/pkg/promptspec"
 	serrors "github.com/FlyTOmeLight/server-go/errors"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/agent"
@@ -306,9 +307,23 @@ type ResolvedSkill struct {
 	Files       []ResolvedSkillFile
 }
 
+// ResolvedPrompt carries the immutable version identity and published body.
+type ResolvedPrompt struct {
+	ArtifactID string
+	VersionURI string
+	Version    string
+	Payload    promptspec.PromptVersionPayload
+}
+
+type PromptResolver interface {
+	ResolvePrompt(ctx context.Context, identity Identity, uri string) (*ResolvedPrompt, error)
+}
+
 // ArtifactOperations serves published Agent configurations, submitted file references,
 // and mounted skill packages.
 type ArtifactOperations interface {
+	PromptResolver
+
 	// EnsureCollection idempotently creates the Agent's collection.
 	EnsureCollection(ctx context.Context, identity Identity, agentID string) (string, error)
 
@@ -395,10 +410,16 @@ func (c *artifactClient) EnsureCollection(
 	if err := validateIdentity(identity, agentID); err != nil {
 		return "", err
 	}
+	// Generated IDs are hexadecimal, but Artifact collection names must
+	// start with a letter. Keep the existing names for letter-prefixed IDs.
+	name := agentID
+	if name[0] >= '0' && name[0] <= '9' {
+		name = "agent-" + name
+	}
 	created, err := c.sdk.CreateArtifact(c.withIdentity(ctx, identity), &artifactv1.CreateArtifactRequest{
 		RequestKey:    collectionKey(agentID),
 		Type:          artifactType,
-		Name:          agentID,
+		Name:          name,
 		VersionScheme: artifactv1.VersionSchemeInteger,
 	})
 	if err != nil {
@@ -484,6 +505,72 @@ func (c *artifactClient) ResolveAttachment(
 	return ResolvedAttachment{
 		FileURI: file.FileURI, FileID: file.FileID, Path: file.Path,
 		MediaType: file.ContentType, SizeBytes: file.Size,
+	}, nil
+}
+
+// PromptURIInScope validates the reference before a remote lookup or cache read.
+func PromptURIInScope(identity Identity, uri string) (promptspec.ArtifactURI, error) {
+	if err := promptspec.ValidateAgentPromptURI(uri); err != nil {
+		return promptspec.ArtifactURI{}, fmt.Errorf("%w: %w", agent.ErrInvalid, err)
+	}
+	ref, err := promptspec.ParseArtifactURI(uri)
+	if err != nil || ref.TenantID != identity.TenantID ||
+		(ref.ProjectID != "" && (identity.ProjectID == nil || ref.ProjectID != *identity.ProjectID)) {
+		return promptspec.ArtifactURI{}, fmt.Errorf(
+			"%w: prompt is outside the current tenant or project",
+			agent.ErrInvalid,
+		)
+	}
+	return ref, nil
+}
+
+func (c *artifactClient) ResolvePrompt(ctx context.Context, identity Identity, uri string) (*ResolvedPrompt, error) {
+	ref, err := PromptURIInScope(identity, uri)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateIdentity(identity, uri); err != nil {
+		return nil, err
+	}
+	resolveIdentity := identity
+	if ref.ProjectID == "" {
+		resolveIdentity.ProjectID = nil
+	}
+	resolved, err := c.sdk.Resolve(
+		c.withScopeIdentity(ctx, resolveIdentity, true),
+		&artifactv1.ResolveRequest{URI: uri},
+	)
+	if err != nil {
+		return nil, mapError(ctx, err)
+	}
+	artifact, version := resolved.Artifact, resolved.Version
+	if (ref.ProjectID == "" && artifact.ProjectID != nil) ||
+		(ref.ProjectID != "" && (artifact.ProjectID == nil || *artifact.ProjectID != ref.ProjectID)) {
+		return nil, fmt.Errorf("%w: prompt resolved to an unexpected project scope", agent.ErrInvalid)
+	}
+	if artifact.Type != "prompt" || artifact.TenantID != ref.TenantID ||
+		artifact.UserID != nil ||
+		artifact.ID != ref.ArtifactID || version == nil || version.State != artifactv1.VersionReady ||
+		version.ArtifactID != artifact.ID || version.ID == "" || version.Version == "" {
+		return nil, fmt.Errorf(
+			"%w: expected a ready shared prompt version in the current scope",
+			agent.ErrInvalid,
+		)
+	}
+	fixed, err := PromptURIInScope(resolveIdentity, version.VersionURI)
+	if err != nil || fixed.ProjectID != ref.ProjectID || fixed.ArtifactID != ref.ArtifactID ||
+		fixed.VersionID != version.ID ||
+		(ref.VersionID != "" && fixed.VersionID != ref.VersionID) {
+		return nil, fmt.Errorf("%w: prompt resolved to an unexpected version", agent.ErrInvalid)
+	}
+	var payload promptspec.PromptVersionPayload
+	if err = json.Unmarshal(version.Payload, &payload); err != nil ||
+		payload.SchemaVersion != promptspec.PromptSchemaVersion || payload.PromptType != promptspec.TypeText ||
+		payload.TemplateSyntax != promptspec.TemplateSyntax || payload.CompiledTemplate == "" {
+		return nil, fmt.Errorf("%w: expected a compiled prompt/v1 text payload", agent.ErrInvalid)
+	}
+	return &ResolvedPrompt{
+		ArtifactID: artifact.ID, VersionURI: version.VersionURI, Version: version.Version, Payload: payload,
 	}, nil
 }
 

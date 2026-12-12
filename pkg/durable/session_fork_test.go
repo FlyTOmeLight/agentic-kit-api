@@ -194,7 +194,7 @@ func TestForkSessionRejectsInterleavedBlockedRunChildAndCrossProject(t *testing.
 	s := testStore(t)
 	scopedCtx := access.WithScope(t.Context(), access.Scope{TenantID: "tenant-a", ProjectID: "proj-a"})
 	cfg := agent.AgentConfig{
-		SystemPrompt: "sys",
+		Prompt:       &agent.PromptSpec{Inline: "sys"},
 		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
 		MaxTurns:     5,
 		SelfDelegate: true,
@@ -424,10 +424,10 @@ func TestForkSessionWorkspaceCheckpointAndAutoBind(t *testing.T) {
 	s := testStore(t)
 	ctx := access.WithScope(t.Context(), access.Scope{TenantID: "tenant-ws", ProjectID: "proj-ws"})
 	cfg := agent.AgentConfig{
-		SystemPrompt: "coder",
-		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-		MaxTurns:     5,
-		Toolsets:     []string{"filesystem"},
+		Prompt:   &agent.PromptSpec{Inline: "coder"},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 5,
+		Toolsets: []string{"filesystem"},
 	}
 	agentID := NewID()
 	if err := s.DB().Create(&table.Agent{
@@ -787,9 +787,9 @@ func TestForkSessionInterleavedCompactedByLaterRunAndDefaultCutoff(t *testing.T)
 	otherProjCtx := access.WithScope(t.Context(), access.Scope{TenantID: "tenant", ProjectID: "proj-2"})
 	agentID := NewID()
 	cfg := agent.AgentConfig{
-		SystemPrompt: "helper",
-		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-		MaxTurns:     3,
+		Prompt:   &agent.PromptSpec{Inline: "helper"},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 3,
 	}
 	if err := s.DB().Create(&table.Agent{
 		ID: agentID, TenantID: "tenant", ProjectID: "proj-1", OwnerID: "owner", Name: "a-interleave-r2",
@@ -990,8 +990,12 @@ func temporarySandboxSubmission(t *testing.T, s *Store) func(string, int64) *Run
 	t.Helper()
 	ctx := t.Context()
 	config := agent.AgentConfig{
-		SystemPrompt: "coder", Model: agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-		MaxTurns: 5, Toolsets: []string{"filesystem"},
+		Prompt: &agent.PromptSpec{
+			Inline: "coder",
+		},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 5,
+		Toolsets: []string{"filesystem"},
 	}
 	agentID := NewID()
 	if err := s.DB().Create(&table.Agent{
