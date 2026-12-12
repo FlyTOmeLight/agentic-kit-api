@@ -80,6 +80,10 @@ Agent 创建时 revision=1，编辑成功递增 revision。编辑或发布携带
 
 返回 `{agent, migratedSessions}`。每次更新将 rolloutRevision 加一，过期修订号或尚未发布返回 409。创建候选使用已发布正文，可替换主 Prompt 或按名称传入 `subAgentPromptOverrides`，不修改草稿。也可传入已有 `canaryVersion`，即使权重为 0 也不能指定主版本。启用或晋升已有候选时会重新检查主版本和候选的 Prompt 引用。主版本或候选包含浮动 Prompt 别名时，服务将其解析为固定 URI，写入新的不可变版本，并原子切换本地指针。已固定到历史 Agent 版本的会话保留原配置。
 
+设置 `createCanaryFromPublished: true` 时，若 `promptOverride` 或 `subAgentPromptOverrides` 指定 `artifactURI` 且省略 `defaults`，主 Agent 继承已发布主版本的默认值。子 Agent 优先继承该挂载的 `prompt.defaults`，即使挂载的默认值为空也不会回退。只有挂载未配置 `prompt` 时，才读取子 Agent 的指定版本，版本为 0 时读取其当前发布版本。此时子 Agent 尚未发布会返回 409。显式传入 `defaults` 对象会整体替换默认值，传 `{}` 可清空。切换到内联 Prompt 时不继承。
+
+发布和灰度预检会按目标 Prompt 的变量 Schema 校验已有的默认值。未知字段被 Schema 禁止，或值不满足类型、枚举、范围等约束时返回 400。提交时才需要补齐其余必填变量。如果准备候选期间主版本或灰度修订号发生变化，更新返回 409，客户端应重新读取 Agent 后再决定是否重试。
+
 新会话按 FNV-1a 64 位哈希对 sessionID 取模 100，小于 canaryWeight 的进入 canary，其余进入 primary。权重范围为 0 到 100。只调权时沿用候选。传 `promoteCanary:true` 晋升候选并清空灰度指针和权重。权重归零默认保留候选与旧会话，停止新会话进入灰度。仅在已有候选且权重调为或保持 0 时可传 `forceMigrateActiveSessions:true`，不能同时创建、更换或晋升候选。只迁移固定在该候选且路由桶为 canary 的会话，primary 和 direct 会话不受影响。仍有未终态 Run 或未终态 Goal（Active、Paused、Blocked）的会话会跳过，结束后可用最新修订号再次补迁。每次成功的强制迁移都在同一事务中记录操作者、租户、项目、Agent、修订号、源版本、目标版本和迁移数量，包括零条迁移。
 
 已发布的 `AgentVersion.config` 来自 artifact-go 的不可变正文，本地只保存版本指针，响应形状不变。发布先完成远端写入，再复核本地 revision 并提交版本指针；远端成功而本地提交失败可能留下未引用版本，但不会占用公开版本号。远端依赖不可用时发布、版本读取和新任务提交返回 503；同一请求已接受后的幂等重放直接返回原 Run，不重新读取 artifact。

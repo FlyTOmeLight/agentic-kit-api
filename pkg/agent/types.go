@@ -116,7 +116,7 @@ type SubAgentSpec struct {
 type PromptSpec struct {
 	Inline      string         `json:"inline,omitempty"`
 	ArtifactURI string         `json:"artifactURI,omitempty"`
-	Defaults    map[string]any `json:"defaults,omitempty"`
+	Defaults    map[string]any `json:"defaults,omitzero"`
 }
 
 func ClonePromptSpec(prompt *PromptSpec) *PromptSpec {

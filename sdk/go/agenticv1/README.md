@@ -191,4 +191,6 @@ result, err := client.Sandboxes.BrowserAction(ctx, &agenticv1.BrowserActionReque
 
 用 `client.Agents.UpdateAgentRollout` 传入 Agent ID、当前 ExpectedRolloutRevision 和 0 到 100 的 CanaryWeight。首次可设 CreateCanaryFromPublished 并提供 PromptOverride，后续使用响应中 Agent.RolloutRevision 调权。晋升设 PromoteCanary，回滚设权重为 0。已有候选归零时可设置 ForceMigrateActiveSessions，将没有活动 Run 或 Active Goal 的 canary 会话迁回主版本。其余会话与分叉保留 PinnedAgentVersion 和 RoutingBucket。应用提交将 AgentVersion 设为 0 即可自动路由，指定不同于会话固定版本的正数会返回 409。
 
+使用 `CreateCanaryFromPublished` 切换资产 Prompt 时，`PromptOverride` 和 `SubAgentPromptOverrides` 中的 `Defaults` 为 nil 表示继承。主 Agent 使用已发布版本的默认值，子 Agent 使用挂载 Prompt 的默认值，未配置挂载 Prompt 时使用子 Agent 的固定版本或当前发布版本。设置非 nil 的 map 会整体替换默认值，传 `map[string]any{}` 可清空。默认值与目标 Schema 不兼容时返回 400，其余必填变量在提交时提供。
+
 受信任应用调用 `client.Executions.GetPromptMetrics(ctx, &sdk.GetPromptMetricsRequest{ArtifactID: id})` 获取分组统计。Since 和 Until 接受 RFC3339 字符串，默认最近七天。项目及租户限制见[接口契约](../../../docs/api.md#prompt-运行统计)。
