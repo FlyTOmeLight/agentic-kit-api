@@ -21,7 +21,7 @@ func TestSubmissionRequestHash(t *testing.T) {
 		{
 			name: "chat",
 			hash: func(selection memory.Selection, filter memory.RecallFilter) string {
-				return chatRequestHash("session", "query", selection, filter)
+				return chatRequestHash("session", "query", selection, filter, nil, nil)
 			},
 			legacyJSON: `{"Session":"session","Query":"query"}`,
 			recallJSON: `{"Session":"session","Query":"query","Memory":"Recall","Filter":{}}`,

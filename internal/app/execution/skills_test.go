@@ -108,6 +108,10 @@ func (s *skillTestArtifactStore) ReadSkillFile(
 
 func (*skillTestArtifactStore) Close() error { return nil }
 
+func (*skillTestArtifactStore) ResolvePrompt(context.Context, client.Identity, string) (*client.ResolvedPrompt, error) {
+	return nil, errors.New("unexpected prompt resolution")
+}
+
 func TestSkillFreezeReplayLeaseReadAndSubAgentInheritance(t *testing.T) {
 	store := tenantTestStore(t)
 	const tenant, project, owner = "tenant-skill", "proj-skill", "owner-skill"
@@ -125,7 +129,7 @@ func TestSkillFreezeReplayLeaseReadAndSubAgentInheritance(t *testing.T) {
 	parentID := durable.NewID()
 
 	parentCfg := agent.AgentConfig{
-		SystemPrompt: "parent",
+		Prompt:       &agent.PromptSpec{Inline: "parent"},
 		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
 		MaxTurns:     5,
 		SelfDelegate: true,
@@ -139,9 +143,9 @@ func TestSkillFreezeReplayLeaseReadAndSubAgentInheritance(t *testing.T) {
 		}},
 	}
 	subCfg := agent.AgentConfig{
-		SystemPrompt: "sub",
-		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-		MaxTurns:     3,
+		Prompt:   &agent.PromptSpec{Inline: "sub"},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 3,
 		Skills: []agent.SkillRef{{
 			Name:        "sql-check",
 			ArtifactURI: subSkillAlias,
@@ -237,7 +241,7 @@ func TestSkillFreezeReplayLeaseReadAndSubAgentInheritance(t *testing.T) {
 		"req-denied",
 		"hi",
 		nil,
-		time.Hour,
+		nil, nil, time.Hour,
 		3,
 		memory.SelectionOff,
 		memory.RecallFilter{},
@@ -262,7 +266,7 @@ func TestSkillFreezeReplayLeaseReadAndSubAgentInheritance(t *testing.T) {
 		"req-1",
 		"review code",
 		nil,
-		time.Hour,
+		nil, nil, time.Hour,
 		3,
 		memory.SelectionOff,
 		memory.RecallFilter{},
@@ -300,7 +304,7 @@ func TestSkillFreezeReplayLeaseReadAndSubAgentInheritance(t *testing.T) {
 		"req-1",
 		"review code",
 		nil,
-		time.Hour,
+		nil, nil, time.Hour,
 		3,
 		memory.SelectionOff,
 		memory.RecallFilter{},
@@ -515,7 +519,7 @@ func TestSkillSubmissionBudgetAndTotalLimit(t *testing.T) {
 	registerSkillArtifacts(subTinyRefs)
 	maxTok := 128
 	subTinyID := createPublishedAgent("ver-sub-tiny", agent.AgentConfig{
-		SystemPrompt: "sub",
+		Prompt: &agent.PromptSpec{Inline: "sub"},
 		Model: agent.ModelSpec{
 			Name:          "m",
 			BaseURL:       "https://model.test/v1",
@@ -526,10 +530,10 @@ func TestSkillSubmissionBudgetAndTotalLimit(t *testing.T) {
 		Skills:   subTinyRefs,
 	})
 	parentTightID := createPublishedAgent("ver-parent-tight", agent.AgentConfig{
-		SystemPrompt: "parent",
-		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-		MaxTurns:     2,
-		SubAgents:    []agent.SubAgentSpec{{Name: "tiny", Description: "tiny", AgentID: subTinyID, Version: 1}},
+		Prompt:    &agent.PromptSpec{Inline: "parent"},
+		Model:     agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns:  2,
+		SubAgents: []agent.SubAgentSpec{{Name: "tiny", Description: "tiny", AgentID: subTinyID, Version: 1}},
 	})
 	svc := NewService(store, art).WithProjectReadCheck(func(context.Context, string, access.Scope) (bool, error) {
 		return true, nil
@@ -546,7 +550,7 @@ func TestSkillSubmissionBudgetAndTotalLimit(t *testing.T) {
 		"req-tight",
 		"go",
 		nil,
-		time.Hour,
+		nil, nil, time.Hour,
 		2,
 		memory.SelectionOff,
 		memory.RecallFilter{},
@@ -565,22 +569,22 @@ func TestSkillSubmissionBudgetAndTotalLimit(t *testing.T) {
 	registerSkillArtifacts(s1Refs)
 	registerSkillArtifacts(s2Refs)
 	sub1ID := createPublishedAgent("ver-sub-1", agent.AgentConfig{
-		SystemPrompt: "s1",
-		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-		MaxTurns:     2,
-		Skills:       s1Refs,
+		Prompt:   &agent.PromptSpec{Inline: "s1"},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 2,
+		Skills:   s1Refs,
 	})
 	sub2ID := createPublishedAgent("ver-sub-2", agent.AgentConfig{
-		SystemPrompt: "s2",
-		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-		MaxTurns:     2,
-		Skills:       s2Refs,
+		Prompt:   &agent.PromptSpec{Inline: "s2"},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 2,
+		Skills:   s2Refs,
 	})
 	parentManyID := createPublishedAgent("ver-parent-many", agent.AgentConfig{
-		SystemPrompt: "p",
-		Model:        agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-		MaxTurns:     2,
-		Skills:       pRefs,
+		Prompt:   &agent.PromptSpec{Inline: "p"},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 2,
+		Skills:   pRefs,
 		SubAgents: []agent.SubAgentSpec{
 			{Name: "s1", Description: "s1", AgentID: sub1ID, Version: 1},
 			{Name: "s2", Description: "s2", AgentID: sub2ID, Version: 1},
@@ -598,7 +602,7 @@ func TestSkillSubmissionBudgetAndTotalLimit(t *testing.T) {
 		"req-many",
 		"go",
 		nil,
-		time.Hour,
+		nil, nil, time.Hour,
 		2,
 		memory.SelectionOff,
 		memory.RecallFilter{},
@@ -607,5 +611,63 @@ func TestSkillSubmissionBudgetAndTotalLimit(t *testing.T) {
 		agent.ErrInvalid,
 	) {
 		t.Fatalf("expected agent.ErrInvalid when total skills > 32, got %v", err)
+	}
+}
+
+func TestTenantScopedSessionWithSkills(t *testing.T) {
+	store := tenantTestStore(t)
+	const tenant, owner = "tenant-skill-only", "owner-skill-only"
+	ctx := access.WithScope(t.Context(), access.Scope{TenantID: tenant})
+	identity := client.Identity{TenantID: tenant, PropagatedUserID: owner, RequestID: "req-tenant-skill"}
+	skillURI := "artifact://tenant-skill-only/artifacts/skill/s/versions/v1"
+	cfg := agent.AgentConfig{
+		Prompt:   &agent.PromptSpec{Inline: "helper"},
+		Model:    agent.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+		MaxTurns: 2,
+		Skills:   []agent.SkillRef{{Name: "guide", ArtifactURI: skillURI}},
+	}
+	art := &skillTestArtifactStore{
+		configs: map[string]agent.AgentConfig{"col:v1": cfg},
+		skills: map[string]client.ResolvedSkill{
+			skillURI: {
+				VersionURI:  skillURI,
+				Description: "Guide",
+				Files: []client.ResolvedSkillFile{
+					{
+						Path:      "SKILL.md",
+						FileID:    "f1",
+						FileURI:   skillURI + "/files/SKILL.md",
+						SizeBytes: 4,
+					},
+				},
+			},
+		},
+	}
+	row := table.Agent{
+		ID: "agent-tenant-skill", TenantID: tenant, OwnerID: owner, Name: "Tenant Skill Agent",
+		Draft: cfg, Revision: 1, PublishedRevision: 1, PublishedVersion: 1,
+	}
+	if err := store.DB().WithContext(ctx).Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB().WithContext(ctx).Create(&table.AgentVersion{
+		AgentID: row.ID, Number: 1, ArtifactVersionID: "v1", ArtifactVersionURI: "artifact://t/v1",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sess, err := store.CreateSession(ctx, owner, row.ID, "tenant-skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, art)
+	run, _, err := svc.SubmitChat(
+		ctx, identity, owner, sess.ID, "req-ts-1", "hi",
+		nil, nil, nil, time.Hour, 2, memory.SelectionOff, memory.RecallFilter{},
+	)
+	if err != nil {
+		t.Fatalf("tenant-scoped session with skills failed: %v", err)
+	}
+	if len(run.Spec.Skills) != 1 || run.Spec.Skills[0].Name != "guide" {
+		t.Fatalf("unexpected frozen skills: %+v", run.Spec.Skills)
 	}
 }

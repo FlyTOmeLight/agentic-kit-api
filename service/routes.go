@@ -62,9 +62,13 @@ func newRoutes(
 	memorySvc := appmemory.NewService(store.DB(), archive).
 		WithProjectReadCheck(authentication.ProjectRead).
 		WithProjectWriteCheck(authentication.ProjectWrite)
-	exec = exec.WithMemoryRecaller(memorySvc).WithProjectReadCheck(authentication.ProjectRead)
+	exec = exec.WithMemoryRecaller(memorySvc).
+		WithProjectReadCheck(authentication.ProjectRead).
+		WithTenantReadCheck(authentication.TenantRead)
 	r := &routes{
-		agent: agent.NewController(agent.NewService(store.DB(), artifact, cfg.browserEnabled)),
+		agent: agent.NewController(agent.NewService(
+			store.DB(), artifact, cfg.browserEnabled, authentication.ProjectRead, authentication.TenantRead,
+		)),
 		session: session.NewController(
 			session.NewServiceWithProjectRead(store, exec, authentication.ProjectRead),
 		),

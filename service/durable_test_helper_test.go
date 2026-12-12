@@ -78,6 +78,7 @@ func durableTestStore(t *testing.T) *durable.Store {
 func createDurableRun(t *testing.T, s *durable.Store) *durable.Run {
 	t.Helper()
 	cfg := durable.AgentConfig{
+		Prompt:   &durable.PromptSpec{Inline: "System instructions."},
 		Model:    durable.ModelSpec{Name: "test", BaseURL: "http://localhost:11434/v1"},
 		MaxTurns: 5,
 	}

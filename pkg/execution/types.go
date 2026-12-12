@@ -105,6 +105,15 @@ type SkillFileContent struct {
 	Content    string `json:"content"`
 }
 
+// PromptManifest identifies the immutable inputs used to render a prompt.
+type PromptManifest struct {
+	ArtifactID      string   `json:"artifactID"`
+	VersionURI      string   `json:"versionURI"`
+	Version         string   `json:"version"`
+	SnippetURIs     []string `json:"snippetURIs,omitempty"`
+	VariablesDigest string   `json:"variablesDigest,omitempty"`
+}
+
 // Spec is an immutable snapshot. Credentials are environment references, never secret values.
 type Spec struct {
 	DirectArtifactAttachments bool                 `json:"directArtifactAttachments,omitempty"`
@@ -117,18 +126,19 @@ type Spec struct {
 	Filesystem *FilesystemBinding `json:"filesystem,omitempty"`
 	Scope      *workspace.Scope   `json:"scope,omitempty"`
 
-	AgentID       string                `json:"agentID"`
-	ConfigVersion string                `json:"configVersion"`
-	Query         string                `json:"query"`
-	SystemPrompt  string                `json:"systemPrompt"`
-	Model         agent.ModelSpec       `json:"model"`
-	Tools         []agent.ToolSpec      `json:"tools,omitempty"`
-	MCPServers    []agent.MCPServerSpec `json:"mcpServers,omitempty"`
-	Skills        []SkillSnapshot       `json:"skills,omitempty"`
-	MaxTurns      int                   `json:"maxTurns"`
-	History       []Message             `json:"history,omitempty"`
-	SelfDelegate  bool                  `json:"selfDelegate,omitempty"`
-	SubAgents     []SubAgentSnapshot    `json:"subAgents,omitempty"`
+	AgentID        string                `json:"agentID"`
+	ConfigVersion  string                `json:"configVersion"`
+	Query          string                `json:"query"`
+	SystemPrompt   string                `json:"systemPrompt"`
+	PromptManifest *PromptManifest       `json:"promptManifest,omitempty"`
+	Model          agent.ModelSpec       `json:"model"`
+	Tools          []agent.ToolSpec      `json:"tools,omitempty"`
+	MCPServers     []agent.MCPServerSpec `json:"mcpServers,omitempty"`
+	Skills         []SkillSnapshot       `json:"skills,omitempty"`
+	MaxTurns       int                   `json:"maxTurns"`
+	History        []Message             `json:"history,omitempty"`
+	SelfDelegate   bool                  `json:"selfDelegate,omitempty"`
+	SubAgents      []SubAgentSnapshot    `json:"subAgents,omitempty"`
 }
 
 // UsesBrowser reports whether the run or a frozen sub-agent needs a browser sandbox.
@@ -154,6 +164,7 @@ type SubAgentSnapshot struct {
 	PricingSnapshot *PricingSnapshot      `json:"pricingSnapshot,omitempty"`
 	Toolsets        []string              `json:"toolsets,omitempty"`
 	SystemPrompt    string                `json:"systemPrompt"`
+	PromptManifest  *PromptManifest       `json:"promptManifest,omitempty"`
 	Model           agent.ModelSpec       `json:"model"`
 	Tools           []agent.ToolSpec      `json:"tools,omitempty"`
 	MCPServers      []agent.MCPServerSpec `json:"mcpServers,omitempty"`
@@ -170,6 +181,7 @@ type Run struct {
 	OwnerID                 string          `json:"ownerID"`
 	SessionID               string          `json:"sessionID"`
 	TraceParent             string          `json:"-"`
+	RoutingBucket           string          `json:"-"`
 	Spec                    Spec            `json:"-"`
 	ContextSnapshot         ContextSnapshot `json:"-"`
 	State                   json.RawMessage `json:"-"`
@@ -360,13 +372,17 @@ type ExecutionSpec struct {
 	// DirectArtifactAttachments is assigned by the API at submission.
 	DirectArtifactAttachments bool `json:"directArtifactAttachments,omitempty"`
 
-	Attachments  []Attachment       `json:"attachments,omitempty"`
-	Filesystem   *FilesystemBinding `json:"filesystem,omitempty"`
-	Scope        *workspace.Scope   `json:"scope"`
-	SessionID    string             `json:"sessionID,omitempty"`
-	AgentID      string             `json:"agentID"`
-	AgentVersion int64              `json:"agentVersion"`
-	Query        string             `json:"query"`
+	Attachments     []Attachment       `json:"attachments,omitempty"`
+	Filesystem      *FilesystemBinding `json:"filesystem,omitempty"`
+	Scope           *workspace.Scope   `json:"scope"`
+	SessionID       string             `json:"sessionID,omitempty"`
+	AgentID         string             `json:"agentID"`
+	AgentVersion    int64              `json:"agentVersion"`
+	Query           string             `json:"query"`
+	PromptVariables map[string]any     `json:"promptVariables,omitempty"`
+
+	// SubAgentPromptVariables is keyed by SubAgentSpec.Name.
+	SubAgentPromptVariables map[string]map[string]any `json:"subAgentPromptVariables,omitempty"`
 
 	// GoalID optionally binds the run to a durable goal. The goal must exist
 	// and be Active; the run is bound atomically at accept time.

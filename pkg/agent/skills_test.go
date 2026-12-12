@@ -10,6 +10,7 @@ import (
 func TestValidateAgentConfigSkillsAndReservedToolCap(t *testing.T) {
 	base := func() AgentConfig {
 		return AgentConfig{
+			Prompt:   &PromptSpec{Inline: "System instructions."},
 			Model:    ModelSpec{Name: "model", BaseURL: "https://model.test/v1"},
 			MaxTurns: 5,
 			Skills: []SkillRef{{

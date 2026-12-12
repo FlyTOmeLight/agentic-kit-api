@@ -805,7 +805,8 @@ func TestWorkerMergeResolvesSubjectFromTargetRecalledInModelContext(t *testing.T
 		t.Fatal(err)
 	}
 	config := agent.AgentConfig{
-		Model: agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 3,
+		Prompt: &agent.PromptSpec{Inline: "System instructions."},
+		Model:  agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 3,
 		Toolsets: []string{agent.ToolsetMemory},
 	}
 	prepare := durable.PrepareChatSubmission(config, session.AgentID, 1, svc)

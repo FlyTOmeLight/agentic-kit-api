@@ -2,6 +2,22 @@ package access
 
 import "testing"
 
+func TestTenantReadGrant(t *testing.T) {
+	ctx := t.Context()
+	scope := Scope{TenantID: "tenant", ProjectID: "project"}
+	granted := WithTenantRead(ctx, "alice", scope.TenantID)
+	if !HasTenantRead(granted, "alice", scope.TenantID) ||
+		HasTenantRead(granted, "bob", scope.TenantID) ||
+		HasTenantRead(granted, "alice", "other-tenant") ||
+		HasTenantRead(ctx, "alice", scope.TenantID) {
+		t.Fatal("tenant grant must match both subject and tenant")
+	}
+	if HasProjectRead(granted, "alice", scope) ||
+		HasTenantRead(WithProjectRead(ctx, "alice", scope), "alice", scope.TenantID) {
+		t.Fatal("tenant and project grants must be independent")
+	}
+}
+
 func TestProjectReadUser(t *testing.T) {
 	ctx := t.Context()
 	scope := Scope{TenantID: "tenant", ProjectID: "project"}

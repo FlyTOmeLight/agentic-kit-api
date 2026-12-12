@@ -32,6 +32,46 @@ func testTenant(t *testing.T, handler http.HandlerFunc) *Tenant {
 	return tenant
 }
 
+func TestTenantCanReadTenant(t *testing.T) {
+	for _, test := range []struct {
+		name, response string
+		wantAllowed    bool
+	}{
+		{name: "allowed", response: `{"allowed":true,"read":true,"tenant_id":"tenant","project_id":""}`, wantAllowed: true},
+		{name: "denied", response: `{"allowed":false,"read":true,"tenant_id":"tenant","project_id":""}`},
+		{name: "read disabled", response: `{"allowed":true,"read":false,"tenant_id":"tenant","project_id":""}`},
+		{name: "tenant mismatch", response: `{"allowed":true,"read":true,"tenant_id":"other","project_id":""}`},
+		{name: "project mismatch", response: `{"allowed":true,"read":true,"tenant_id":"tenant","project_id":"project"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tenant := testTenant(t, func(w http.ResponseWriter, req *http.Request) {
+				var check map[string]string
+				project, present := "", false
+				err := json.NewDecoder(req.Body).Decode(&check)
+				if err == nil {
+					project, present = check["project_id"]
+				}
+				if req.Method != http.MethodPost || req.URL.Path != "/internal/v1/access/check" ||
+					err != nil || check["user_id"] != "user" || check["tenant_id"] != "tenant" ||
+					!present || project != "" || check["action"] != "read" {
+					t.Errorf(
+						"unexpected Forge tenant check: %s %s %+v (%v)",
+						req.Method,
+						req.URL.Path,
+						check,
+						err,
+					)
+				}
+				_, _ = w.Write([]byte(test.response))
+			})
+			allowed, err := tenant.CanReadTenant(t.Context(), "user", "tenant")
+			if err != nil || allowed != test.wantAllowed {
+				t.Fatalf("CanReadTenant = %v, %v, want %v, nil", allowed, err, test.wantAllowed)
+			}
+		})
+	}
+}
+
 func TestTenantCanWriteProject(t *testing.T) {
 	for _, test := range []struct {
 		name, response, responseTenant, responseProject string

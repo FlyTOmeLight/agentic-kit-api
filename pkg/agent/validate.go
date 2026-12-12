@@ -2,11 +2,14 @@ package agent
 
 import (
 	"encoding/json"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/FlyTOmeLight/prompt-studio/pkg/promptspec"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/browserpolicy"
 )
@@ -40,6 +43,9 @@ func validEndpoint(raw string) bool {
 // ValidateAgentConfig applies generic model, tool and policy rules. It does
 // not classify configurations by product scenario.
 func ValidateAgentConfig(c AgentConfig) error {
+	if err := ValidatePromptSpec(c.Prompt); err != nil {
+		return err
+	}
 	model := c.Model
 	reservedTools := 1 // Reserve a slot for read_step_result.
 	if len(c.SubAgents) > 0 || c.SelfDelegate {
@@ -129,11 +135,62 @@ func ValidateAgentConfig(c AgentConfig) error {
 			return ErrInvalidConfig
 		}
 		subNames[sub.Name] = true
+		if sub.Prompt != nil {
+			if err := ValidatePromptSpec(sub.Prompt); err != nil {
+				return err
+			}
+		}
 	}
 	if err := validateSkills(c.Skills); err != nil {
 		return err
 	}
 	return validateMCPServers(c.MCPServers)
+}
+
+func ValidatePromptSpec(prompt *PromptSpec) error {
+	if prompt == nil || (prompt.Inline == "") == (prompt.ArtifactURI == "") {
+		return ErrInvalidConfig
+	}
+	if prompt.ArtifactURI == "" {
+		if len(prompt.Defaults) > 0 {
+			return ErrInvalidConfig
+		}
+		return nil
+	}
+	if err := promptspec.ValidateAgentPromptURI(prompt.ArtifactURI); err != nil {
+		return ErrInvalidConfig
+	}
+	for _, value := range prompt.Defaults {
+		if !validPromptDefault(value) {
+			return ErrInvalidConfig
+		}
+	}
+	return nil
+}
+
+func validPromptDefault(value any) bool {
+	switch v := value.(type) {
+	case string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return true
+	case float32:
+		return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+	case float64:
+		return !math.IsNaN(v) && !math.IsInf(v, 0)
+	case json.Number:
+		n, err := v.Float64()
+		return err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && json.Valid([]byte(v))
+	case []string:
+		return v != nil
+	case []any:
+		for _, item := range v {
+			if _, ok := item.(string); !ok {
+				return false
+			}
+		}
+		return v != nil
+	default:
+		return false
+	}
 }
 
 func validSkillArtifactURI(raw string) bool {

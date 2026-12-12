@@ -14,12 +14,13 @@ import (
 // fakeArtifactStore mirrors the idempotent request-key behavior of
 // artifact-go so the service tests exercise real service code.
 type fakeArtifactStore struct {
-	mu        sync.Mutex
-	ensures   int
-	publishes int
-	artifacts map[string]string // collection key → artifact ID
-	versions  map[string]fakeVersion
-	byID      map[string]fakeVersion
+	mu            sync.Mutex
+	ensures       int
+	publishes     int
+	artifacts     map[string]string // collection key → artifact ID
+	versions      map[string]fakeVersion
+	byID          map[string]fakeVersion
+	resolvePrompt func(context.Context, client.Identity, string) (*client.ResolvedPrompt, error)
 
 	failPublish atomic.Bool
 }
@@ -103,6 +104,17 @@ func (f *fakeArtifactStore) GetPayload(
 }
 
 func (f *fakeArtifactStore) Close() error { return nil }
+
+func (f *fakeArtifactStore) ResolvePrompt(
+	ctx context.Context,
+	identity client.Identity,
+	uri string,
+) (*client.ResolvedPrompt, error) {
+	if f.resolvePrompt == nil {
+		return nil, agent.ErrInvalid
+	}
+	return f.resolvePrompt(ctx, identity, uri)
+}
 
 // payloadFor returns the body stored under a publish request key.
 func (f *fakeArtifactStore) payloadFor(artifactID, requestKey string) ([]byte, bool) {

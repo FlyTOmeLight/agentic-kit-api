@@ -198,6 +198,7 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 		"request_key":  "goal-iteration:" + goal.ID + ":" + previous.ID,
 		"request_hash": Hash(data), "spec": string(data), "status": Queued,
 		"trace_parent":     traceParent,
+		"routing_bucket":   previous.RoutingBucket,
 		"context_snapshot": string(snapshotData),
 		"deadline":         deadline, "max_attempts": previous.MaxAttempts, "goal_id": goal.ID,
 	}).Error; err != nil {

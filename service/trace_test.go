@@ -40,7 +40,7 @@ func TestRunTracePublicReplayAndOwnerIsolation(t *testing.T) {
 		ctx, &sdk.CreateAgentRequest{
 			Name: "Trace",
 			Config: sdk.AgentConfig{
-				SystemPrompt: "private-system-prompt",
+				Prompt: &sdk.PromptSpec{Inline: "private-system-prompt"},
 				Model: sdk.ModelSpec{
 					Name:      "model",
 					BaseURL:   "http://model.test/v1",

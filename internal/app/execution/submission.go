@@ -28,10 +28,12 @@ type Service struct {
 	attachments      config.AttachmentsConfig
 	recaller         durable.MemoryRecaller
 	pricing          execpkg.PricingCatalog
+	tenantReadCheck  access.TenantReadCheck
 	projectReadCheck access.ProjectReadCheck
 	browserEnabled   bool
 
 	collections sync.Map // agentID → artifact collection ID
+	prompts     promptCache
 }
 
 func NewService(store *durable.Store, artifact client.ArtifactOperations) *Service {
@@ -67,6 +69,11 @@ func (s *Service) WithMemoryRecaller(recaller durable.MemoryRecaller) *Service {
 	return s
 }
 
+func (s *Service) WithTenantReadCheck(check access.TenantReadCheck) *Service {
+	s.tenantReadCheck = check
+	return s
+}
+
 func (s *Service) WithProjectReadCheck(check access.ProjectReadCheck) *Service {
 	s.projectReadCheck = check
 	return s
@@ -77,13 +84,16 @@ func (s *Service) SubmitChat(
 	identity client.Identity,
 	owner, session, key, query string,
 	attachments []execpkg.Attachment,
+	promptVariables map[string]any,
+	subAgentPromptVariables map[string]map[string]any,
 	ttl time.Duration,
 	maxAttempts int,
 	memorySelection memory.Selection,
 	filter memory.RecallFilter,
 ) (*execpkg.Run, bool, error) {
 	ctx, cmd, prepare, replay, err := s.prepareChat(
-		ctx, identity, owner, session, key, query, attachments, ttl, maxAttempts, memorySelection, filter,
+		ctx, identity, owner, session, key, query, attachments, promptVariables, subAgentPromptVariables,
+		ttl, maxAttempts, memorySelection, filter,
 	)
 	if err != nil || replay != nil {
 		return replay, false, err
@@ -96,6 +106,8 @@ func (s *Service) prepareChat(
 	identity client.Identity,
 	owner, session, key, query string,
 	attachments []execpkg.Attachment,
+	promptVariables map[string]any,
+	subAgentPromptVariables map[string]map[string]any,
 	ttl time.Duration,
 	maxAttempts int,
 	memorySelection memory.Selection,
@@ -104,52 +116,51 @@ func (s *Service) prepareChat(
 	if err := validateRecallFilter(memorySelection, filter); err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
-	var conversation table.Session
 	needsArtifact := hasArtifactAttachments(attachments)
-	projectAuthorized := false
-	if needsArtifact || memorySelection == memory.SelectionRecall {
-		scope, verified := access.FromContext(ctx)
-		if !verified || scope.TenantID == "" || owner == "" ||
-			(needsArtifact && !matchesArtifactIdentity(identity, owner, scope)) {
-			return ctx, execpkg.SubmitCommand{}, nil, nil, memory.ErrForbidden
-		}
+	needsProjectCheck := needsArtifact || memorySelection == memory.SelectionRecall
+	scope, verified := access.FromContext(ctx)
+	if needsProjectCheck && (!verified || scope.TenantID == "" || owner == "" ||
+		(needsArtifact && !matchesArtifactIdentity(identity, owner, scope))) {
+		return ctx, execpkg.SubmitCommand{}, nil, nil, memory.ErrForbidden
+	}
+	if err := execpkg.ValidateSubmittedAttachments(attachments); err != nil {
+		return ctx, execpkg.SubmitCommand{}, nil, nil, err
+	}
+	conversation, sessionErr := table.GetSession(s.store.DB().WithContext(ctx), owner, session)
+	hash := chatRequestHash(
+		session,
+		query,
+		memorySelection,
+		filter,
+		promptVariables,
+		subAgentPromptVariables,
+		attachments...)
+	replay, replayErr := s.replay(ctx, owner, key, hash)
+	if needsProjectCheck {
+		// Attachments and Recall require a current grant even on replay.
 		var err error
 		ctx, err = s.authorizeProjectRecall(ctx, owner, scope)
 		if err != nil {
 			return ctx, execpkg.SubmitCommand{}, nil, nil, err
 		}
-		projectAuthorized = true
-		conversation, err = table.GetSession(s.store.DB().WithContext(ctx), owner, session)
-		if err != nil {
-			return ctx, execpkg.SubmitCommand{}, nil, nil, recordError(err)
-		}
-		if conversation.ProjectID != scope.ProjectID {
+	}
+	if sessionErr != nil {
+		return ctx, execpkg.SubmitCommand{}, nil, nil, recordError(sessionErr)
+	}
+	if verified && conversation.ProjectID != scope.ProjectID {
+		if needsProjectCheck {
 			return ctx, execpkg.SubmitCommand{}, nil, nil, memory.ErrForbidden
 		}
+		return ctx, execpkg.SubmitCommand{}, nil, nil, durable.ErrNotFound
 	}
-	if err := execpkg.ValidateSubmittedAttachments(attachments); err != nil {
-		return ctx, execpkg.SubmitCommand{}, nil, nil, err
-	}
-	db := s.store.DB().WithContext(ctx)
-	if conversation.ID == "" {
-		var err error
-		conversation, err = table.GetSession(db, owner, session)
-		if err != nil {
-			return ctx, execpkg.SubmitCommand{}, nil, nil, recordError(err)
-		}
-		if scope, scoped := access.FromContext(ctx); scoped && conversation.ProjectID != scope.ProjectID {
-			return ctx, execpkg.SubmitCommand{}, nil, nil, durable.ErrNotFound
-		}
-	}
-	hash := chatRequestHash(session, query, memorySelection, filter, attachments...)
-	if run, err := s.replay(ctx, owner, key, hash); err != nil || run != nil {
-		return ctx, execpkg.SubmitCommand{}, nil, run, err
+	if replayErr != nil || replay != nil {
+		return ctx, execpkg.SubmitCommand{}, nil, replay, replayErr
 	}
 	attachments, err := s.resolveAttachments(ctx, identity, attachments)
 	if err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
-	agentRow, err := table.GetAgent(db, owner, conversation.AgentID)
+	agentRow, err := table.GetAgent(s.store.DB().WithContext(ctx), owner, conversation.AgentID)
 	if err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, recordError(err)
 	}
@@ -161,6 +172,9 @@ func (s *Service) prepareChat(
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
 	if err := s.validateBrowserGate(config); err != nil {
+		return ctx, execpkg.SubmitCommand{}, nil, nil, err
+	}
+	if err := validateSubAgentPromptVariables(config.SubAgents, subAgentPromptVariables); err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
 	cmd := execpkg.SubmitCommand{
@@ -177,19 +191,30 @@ func (s *Service) prepareChat(
 		Memory:        normalizeMemorySelection(memorySelection),
 		MemoryFilter:  filter,
 	}
+	aliases := make(map[string]*client.ResolvedPrompt)
+	ctx, cmd.SystemInstruction, cmd.PromptManifest, err = s.resolvePrompt(
+		ctx,
+		identity,
+		owner,
+		config.Prompt,
+		promptVariables,
+		aliases,
+	)
+	if err != nil {
+		return ctx, execpkg.SubmitCommand{}, nil, nil, err
+	}
 	cmd.PricingSnapshot, err = s.pricing.Freeze(config.Model)
 	if err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
 	if len(config.Skills) > 0 {
-		ctx, err = s.authorizeSkillAccess(ctx, identity, owner, projectAuthorized)
+		ctx, err = s.authorizeSkillAccess(ctx, identity, owner)
 		if err != nil {
 			return ctx, execpkg.SubmitCommand{}, nil, nil, err
 		}
 		if scope, ok := access.FromContext(ctx); ok && conversation.ProjectID != scope.ProjectID {
 			return ctx, execpkg.SubmitCommand{}, nil, nil, memory.ErrForbidden
 		}
-		projectAuthorized = true
 		cmd.Skills, err = s.resolveSkills(ctx, identity, config.Skills)
 		if err != nil {
 			return ctx, execpkg.SubmitCommand{}, nil, nil, err
@@ -197,7 +222,14 @@ func (s *Service) prepareChat(
 	}
 	remainingSkillBudget := maxTotalRunSkills - len(cmd.Skills)
 	cmd.SubAgents, err = s.freezeSubAgents(
-		ctx, identity, owner, agentRow, config.SubAgents, projectAuthorized, remainingSkillBudget,
+		ctx,
+		identity,
+		owner,
+		agentRow,
+		config.SubAgents,
+		subAgentPromptVariables,
+		aliases,
+		remainingSkillBudget,
 	)
 	if err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
@@ -231,18 +263,10 @@ func (s *Service) SubmitApplication(
 		}
 		return nil, false, agent.ErrInvalid
 	}
-	projectAuthorized := false
-	if needsArtifact || memorySelection == memory.SelectionRecall {
-		if !verified || spec.Scope == nil || owner == "" || spec.Scope.ActorID != owner ||
-			(needsArtifact && !matchesArtifactIdentity(identity, owner, scope)) {
-			return nil, false, memory.ErrForbidden
-		}
-		var err error
-		ctx, err = s.authorizeProjectRecall(ctx, owner, scope)
-		if err != nil {
-			return nil, false, err
-		}
-		projectAuthorized = true
+	needsProjectCheck := needsArtifact || memorySelection == memory.SelectionRecall
+	if needsProjectCheck && (!verified || spec.Scope == nil || owner == "" || spec.Scope.ActorID != owner ||
+		(needsArtifact && !matchesArtifactIdentity(identity, owner, scope))) {
+		return nil, false, memory.ErrForbidden
 	}
 	if err := execpkg.ValidateSubmittedAttachments(spec.Attachments); err != nil {
 		return nil, false, err
@@ -250,8 +274,16 @@ func (s *Service) SubmitApplication(
 	// The server-owned gate does not participate in the caller's request hash.
 	spec.DirectArtifactAttachments = false
 	hash := applicationRequestHash(spec, ttl, memorySelection, filter)
-	if run, err := s.replay(ctx, owner, key, hash); err != nil || run != nil {
-		return run, false, err
+	replay, replayErr := s.replay(ctx, owner, key, hash)
+	if needsProjectCheck {
+		var err error
+		ctx, err = s.authorizeProjectRecall(ctx, owner, scope)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if replayErr != nil || replay != nil {
+		return replay, false, replayErr
 	}
 	attachments, err := s.resolveAttachments(ctx, identity, spec.Attachments)
 	if err != nil {
@@ -271,6 +303,9 @@ func (s *Service) SubmitApplication(
 	if err := s.validateBrowserGate(config); err != nil {
 		return nil, false, err
 	}
+	if err := validateSubAgentPromptVariables(config.SubAgents, spec.SubAgentPromptVariables); err != nil {
+		return nil, false, err
+	}
 	cmd := execpkg.SubmitCommand{
 		Owner:         owner,
 		RequestKey:    key,
@@ -285,6 +320,18 @@ func (s *Service) SubmitApplication(
 		Memory:        normalizeMemorySelection(memorySelection),
 		MemoryFilter:  filter,
 	}
+	aliases := make(map[string]*client.ResolvedPrompt)
+	ctx, cmd.SystemInstruction, cmd.PromptManifest, err = s.resolvePrompt(
+		ctx,
+		identity,
+		owner,
+		config.Prompt,
+		spec.PromptVariables,
+		aliases,
+	)
+	if err != nil {
+		return nil, false, err
+	}
 	cmd.PricingSnapshot, err = s.pricing.Freeze(config.Model)
 	if err != nil {
 		return nil, false, err
@@ -293,11 +340,10 @@ func (s *Service) SubmitApplication(
 		if spec.Scope == nil || spec.Scope.ActorID != owner {
 			return nil, false, memory.ErrForbidden
 		}
-		ctx, err = s.authorizeSkillAccess(ctx, identity, owner, projectAuthorized)
+		ctx, err = s.authorizeSkillAccess(ctx, identity, owner)
 		if err != nil {
 			return nil, false, err
 		}
-		projectAuthorized = true
 		cmd.Skills, err = s.resolveSkills(ctx, identity, config.Skills)
 		if err != nil {
 			return nil, false, err
@@ -305,7 +351,14 @@ func (s *Service) SubmitApplication(
 	}
 	remainingSkillBudget := maxTotalRunSkills - len(cmd.Skills)
 	cmd.SubAgents, err = s.freezeSubAgents(
-		ctx, identity, owner, agentRow, config.SubAgents, projectAuthorized, remainingSkillBudget,
+		ctx,
+		identity,
+		owner,
+		agentRow,
+		config.SubAgents,
+		spec.SubAgentPromptVariables,
+		aliases,
+		remainingSkillBudget,
 	)
 	if err != nil {
 		return nil, false, err
@@ -323,7 +376,8 @@ func (s *Service) freezeSubAgents(
 	owner string,
 	parent table.Agent,
 	subAgents []agent.SubAgentSpec,
-	projectAuthorized bool,
+	promptVariables map[string]map[string]any,
+	aliases map[string]*client.ResolvedPrompt,
 	remainingSkillBudget int,
 ) ([]execpkg.SubAgentSnapshot, error) {
 	var snapshots []execpkg.SubAgentSnapshot
@@ -353,6 +407,23 @@ func (s *Service) freezeSubAgents(
 		if err = s.validateBrowserGate(config); err != nil {
 			return nil, err
 		}
+		prompt := config.Prompt
+		if sub.Prompt != nil {
+			prompt = sub.Prompt
+		}
+		var systemInstruction string
+		var manifest *execpkg.PromptManifest
+		ctx, systemInstruction, manifest, err = s.resolvePrompt(
+			ctx,
+			identity,
+			owner,
+			prompt,
+			promptVariables[sub.Name],
+			aliases,
+		)
+		if err != nil {
+			return nil, err
+		}
 		pricing, err := s.pricing.Freeze(config.Model)
 		if err != nil {
 			return nil, err
@@ -362,18 +433,17 @@ func (s *Service) freezeSubAgents(
 			if len(config.Skills) > remainingSkillBudget {
 				return nil, agent.ErrInvalid
 			}
-			ctx, err = s.authorizeSkillAccess(ctx, identity, owner, projectAuthorized)
+			ctx, err = s.authorizeSkillAccess(ctx, identity, owner)
 			if err != nil {
 				return nil, err
 			}
-			projectAuthorized = true
 			skills, err = s.resolveSkills(ctx, identity, config.Skills)
 			if err != nil {
 				return nil, err
 			}
 			remainingSkillBudget -= len(skills)
 		}
-		spec := execpkg.CompileRunSpec(config, row.ID, version, "", nil, nil)
+		spec := execpkg.CompileRunSpec(config, row.ID, version, "", systemInstruction, manifest, nil, nil)
 		snapshots = append(snapshots, execpkg.SubAgentSnapshot{
 			Name:            sub.Name,
 			Description:     sub.Description,
@@ -384,6 +454,7 @@ func (s *Service) freezeSubAgents(
 			Toolsets:        spec.Toolsets,
 			Browser:         spec.Browser,
 			SystemPrompt:    spec.SystemPrompt,
+			PromptManifest:  spec.PromptManifest,
 			Model:           spec.Model,
 			Tools:           spec.Tools,
 			MCPServers:      spec.MCPServers,
@@ -440,23 +511,34 @@ func chatRequestHash(
 	session, query string,
 	selection memory.Selection,
 	filter memory.RecallFilter,
+	promptVariables map[string]any,
+	subAgentPromptVariables map[string]map[string]any,
 	attachments ...execpkg.Attachment,
 ) string {
 	selection = normalizeMemorySelection(selection)
-	if selection == memory.SelectionOff && emptyRecallFilter(filter) {
-		input, _ := json.Marshal(struct {
-			Session, Query string
-			Attachments    []execpkg.Attachment `json:"Attachments,omitempty"`
-		}{Session: session, Query: query, Attachments: attachments})
-		return durable.Hash(input)
+	var recallFilter *memory.RecallFilter
+	if selection != memory.SelectionOff || !emptyRecallFilter(filter) {
+		recallFilter = &filter
+	} else {
+		selection = ""
 	}
 	input, _ := json.Marshal(struct {
-		Session     string
-		Query       string
-		Memory      memory.Selection
-		Filter      memory.RecallFilter
-		Attachments []execpkg.Attachment `json:"Attachments,omitempty"`
-	}{Session: session, Query: query, Memory: selection, Filter: filter, Attachments: attachments})
+		Session                 string
+		Query                   string
+		Memory                  memory.Selection          `json:",omitempty"`
+		Filter                  *memory.RecallFilter      `json:",omitempty"`
+		Attachments             []execpkg.Attachment      `json:",omitempty"`
+		PromptVariables         map[string]any            `json:",omitempty"`
+		SubAgentPromptVariables map[string]map[string]any `json:",omitempty"`
+	}{
+		Session:                 session,
+		Query:                   query,
+		Memory:                  selection,
+		Filter:                  recallFilter,
+		Attachments:             attachments,
+		PromptVariables:         promptVariables,
+		SubAgentPromptVariables: normalizeSubAgentPromptVariables(subAgentPromptVariables),
+	})
 	return durable.Hash(input)
 }
 
@@ -466,6 +548,7 @@ func applicationRequestHash(
 	selection memory.Selection,
 	filter memory.RecallFilter,
 ) string {
+	spec.SubAgentPromptVariables = normalizeSubAgentPromptVariables(spec.SubAgentPromptVariables)
 	selection = normalizeMemorySelection(selection)
 	if selection == memory.SelectionOff && emptyRecallFilter(filter) {
 		input, _ := json.Marshal(struct {
@@ -481,6 +564,22 @@ func applicationRequestHash(
 		Filter memory.RecallFilter
 	}{Spec: spec, TTL: ttl, Memory: selection, Filter: filter})
 	return durable.Hash(input)
+}
+
+// Preserve the name of an explicitly supplied empty map so unknown names are
+// still rejected, while hashing nil and empty values for that name identically.
+func normalizeSubAgentPromptVariables(variables map[string]map[string]any) map[string]map[string]any {
+	if len(variables) == 0 {
+		return nil
+	}
+	normalized := make(map[string]map[string]any, len(variables))
+	for name, values := range variables {
+		if len(values) == 0 {
+			values = nil
+		}
+		normalized[name] = values
+	}
+	return normalized
 }
 
 // replay returns the accepted run for an idempotent retry without touching
@@ -529,8 +628,8 @@ func (s *Service) publishedConfig(
 	if err != nil {
 		return agent.AgentConfig{}, err
 	}
-	var config agent.AgentConfig
-	if err = json.Unmarshal(payload, &config); err != nil {
+	config, err := agent.DecodeStoredConfig(payload)
+	if err != nil {
 		return agent.AgentConfig{}, err
 	}
 	return config, nil

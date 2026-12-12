@@ -227,6 +227,7 @@ const (
 // @Summary 提交用户消息
 // @Tags Session
 // @Description 消息与任务在同一事务创建；相同幂等标识重放返回原任务。
+// @Description promptVariables 为本轮主 Agent 变量，subAgentPromptVariables 按子 Agent 的 name 传入。
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -291,6 +292,8 @@ func (h *Controller) submitMessage(c *core.Context) {
 		req.IdempotencyKey,
 		req.Query,
 		req.Attachments,
+		req.PromptVariables,
+		req.SubAgentPromptVariables,
 		runLifetime,
 		maxRunAttempts,
 		selection,

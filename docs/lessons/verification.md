@@ -22,6 +22,8 @@ handler 测试可以覆盖绑定和响应，但无法完整验证 app.Run 装配
 
 修复测试 transport 的空项目 Header 和假服务响应后，`TestAPIFrameworkLifecycle` 及全仓 race 测试通过。证据：[生命周期测试](../../service/api_test.go)、[共享请求 transport](../../service/router_test.go)；本次结果见[验证记录](../verification.md#2026-11-16-forge-鉴权与租户隔离)。
 
+内部传播测试需要分别模拟服务身份验证和业务读权限。租户级共享 Prompt 使用空 `project_id` 检查读权限，测试应保留服务调用资格，单独撤销目标用户的租户读权限，并确认固定版本热缓存、冷缓存和别名请求均返回 403。参见[内部执行撤权测试](../../service/submission_prompt_test.go)和[接口契约](../api.md)。
+
 ## 项目记忆撤权还要检查公开归档入口
 
 启用 `ActorProject` 远端归档的部署需要同时验证 Memory HTTP 和用户可达的 Artifact 入口。用专用用户和项目发布测试条目，撤销项目读权限后，分别验证 Memory 隐藏详情和历史、公开 Artifact 无法返回该归档版本，以及受信服务还能访问归档。

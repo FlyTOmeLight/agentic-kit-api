@@ -151,6 +151,7 @@ func (s *Store) spawnChild(
 			RequestKey:      parent.ID + ":" + req.StepID,
 			RequestHash:     Hash([]byte(spec.Query)),
 			TraceParent:     traceParent,
+			RoutingBucket:   parent.RoutingBucket,
 			Spec:            table.ExecutionSnapshot(spec),
 			ContextSnapshot: table.ContextSnapshot(snapshot),
 			Status:          Queued,
@@ -261,6 +262,7 @@ func childSpec(parent Spec, req ChildSpawnRequest, await bool) (Spec, error) {
 				ConfigVersion:   sub.ConfigVersion,
 				Query:           req.Query,
 				SystemPrompt:    sub.SystemPrompt,
+				PromptManifest:  execution.ClonePromptManifest(sub.PromptManifest),
 				Model:           sub.Model,
 				Tools:           sub.Tools,
 				MCPServers:      sub.MCPServers,
@@ -294,6 +296,7 @@ func childSpec(parent Spec, req ChildSpawnRequest, await bool) (Spec, error) {
 		return Spec{}, ErrInvalid
 	}
 	parent.Browser = agent.CloneBrowserPolicy(parent.Browser)
+	parent.PromptManifest = execution.ClonePromptManifest(parent.PromptManifest)
 	parent.Toolsets = slices.DeleteFunc(slices.Clone(parent.Toolsets), func(set string) bool {
 		return set == agent.ToolsetMemory
 	})

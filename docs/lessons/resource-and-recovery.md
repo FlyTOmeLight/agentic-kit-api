@@ -21,3 +21,7 @@
 `table.Agent.Draft` 使用 GORM `serializer:json`。`Updates(map[string]any{"draft": config})` 不经过 serializer，PostgreSQL 驱动会报 `unable to encode agent.AgentConfig`。更新这类字段时传结构体，并用 `Select` 列出要写的列，零值字段也能正确写入。
 
 证据：[UpdateDraft](../../internal/table/agent_query.go)、[TestAgentVersionReadsRemoteBody](../../internal/app/agent/service_test.go)。
+
+## Agent 集合名必须以字母开头
+
+Agent ID 是随机十六进制字符串。artifact-go 要求集合名以小写字母开头，数字打头的 ID 直接作为集合名会导致真实发版返回 400。适配器仅为数字打头的 ID 添加 `agent-` 前缀，并继续用原 ID 计算请求幂等键。 [适配器回归](../../internal/client/artifact_test.go) · [真实 artifact-go 发版与提交](../../internal/app/execution/prompt_integration_test.go)

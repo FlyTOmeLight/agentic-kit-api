@@ -63,7 +63,17 @@ func PrepareChatSubmission(
 			anySubAgentHasMemoryToolset(facts.SubAgents) {
 			return execution.PreparedSubmission{}, ErrInvalid
 		}
-		spec := execution.CompileRunSpec(config, agentID, version, facts.Query, nil, nil, facts.Attachments...)
+		spec := execution.CompileRunSpec(
+			config,
+			agentID,
+			version,
+			facts.Query,
+			facts.SystemInstruction,
+			facts.PromptManifest,
+			nil,
+			nil,
+			facts.Attachments...,
+		)
 		spec.DirectArtifactAttachments = facts.ExecutionSpec.DirectArtifactAttachments
 		spec.PricingSnapshot = facts.PricingSnapshot
 		spec.Skills = execution.CloneSkills(facts.Skills)
@@ -121,6 +131,8 @@ func PrepareApplicationSubmission(
 			agentID,
 			version,
 			input.Query,
+			facts.SystemInstruction,
+			facts.PromptManifest,
 			input.Scope,
 			input.Filesystem,
 			attachments...)

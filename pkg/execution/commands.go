@@ -18,16 +18,18 @@ const (
 
 // SubmitCommand is the durable accept input for chat and application entrypoints.
 type SubmitCommand struct {
-	Attachments     []Attachment
-	PricingSnapshot *PricingSnapshot
-	Skills          []SkillSnapshot
-	SubAgents       []SubAgentSnapshot
-	Owner           string
-	RequestKey      string
-	RequestHash     string
-	TTL             time.Duration
-	MaxAttempts     int
-	Kind            SubmitKind
+	SystemInstruction string
+	PromptManifest    *PromptManifest
+	Attachments       []Attachment
+	PricingSnapshot   *PricingSnapshot
+	Skills            []SkillSnapshot
+	SubAgents         []SubAgentSnapshot
+	Owner             string
+	RequestKey        string
+	RequestHash       string
+	TTL               time.Duration
+	MaxAttempts       int
+	Kind              SubmitKind
 
 	// Chat: explicit session and user query.
 	SessionID string
@@ -47,19 +49,21 @@ type SubmitCommand struct {
 
 // SubmissionFacts are passed to prepare after session locks succeed.
 type SubmissionFacts struct {
-	Attachments     []Attachment
-	PricingSnapshot *PricingSnapshot
-	Skills          []SkillSnapshot
-	SubAgents       []SubAgentSnapshot
-	Owner           string
-	SessionID       string
-	SessionAgentID  string
-	GoalID          string
-	Kind            SubmitKind
-	Query           string
-	ExecutionSpec   ExecutionSpec
-	Memory          memory.Selection
-	MemoryFilter    memory.RecallFilter
+	SystemInstruction string
+	PromptManifest    *PromptManifest
+	Attachments       []Attachment
+	PricingSnapshot   *PricingSnapshot
+	Skills            []SkillSnapshot
+	SubAgents         []SubAgentSnapshot
+	Owner             string
+	SessionID         string
+	SessionAgentID    string
+	GoalID            string
+	Kind              SubmitKind
+	Query             string
+	ExecutionSpec     ExecutionSpec
+	Memory            memory.Selection
+	MemoryFilter      memory.RecallFilter
 }
 
 type ChildSpawnRequest struct {

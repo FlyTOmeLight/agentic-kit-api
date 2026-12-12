@@ -60,6 +60,7 @@ func TestArtifactAttachmentsAuthorizeAndReplay(t *testing.T) {
 				PropagatedUserID: owner,
 			}
 			config := agent.AgentConfig{
+				Prompt:   &agent.PromptSpec{Inline: "System instructions."},
 				Model:    agent.ModelSpec{Name: "test", BaseURL: "http://model.test"},
 				MaxTurns: 5,
 			}
@@ -140,7 +141,7 @@ func TestArtifactAttachmentsAuthorizeAndReplay(t *testing.T) {
 						key,
 						query,
 						input,
-						time.Minute,
+						nil, nil, time.Minute,
 						3,
 						memory.SelectionOff,
 						memory.RecallFilter{},

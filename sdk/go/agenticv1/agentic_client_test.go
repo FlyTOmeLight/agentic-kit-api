@@ -243,6 +243,7 @@ func TestCreateAgentMCPServers(t *testing.T) {
 	const serverJSON = `{"name":"catalog","url":"https://mcp.test/tools","tokenEnv":"CATALOG_TOKEN",` +
 		`"defaultPolicy":"Unsafe","allowedTools":["lookup"],"toolPolicies":{"lookup":"ReadOnly"},"forwardScope":true}`
 	config := sdk.AgentConfig{
+		Prompt:   &sdk.PromptSpec{Inline: "System instructions."},
 		Model:    sdk.ModelSpec{Name: "test", BaseURL: "https://model.test/v1"},
 		MaxTurns: 3,
 		MCPServers: []sdk.MCPServerSpec{{
@@ -300,10 +301,15 @@ func TestSendMessageProtocol(t *testing.T) {
 					r.Header.Get("Content-Type") != "application/json" {
 					t.Errorf("unexpected request: %s %s %v", r.Method, r.URL, r.Header)
 				}
-				var req map[string]any
-				if err := json.NewDecoder(r.Body).
-					Decode(&req); err != nil || req["query"] != "你好" ||
-					len(req) != 1 {
+				var req struct {
+					Query                   string                    `json:"query"`
+					PromptVariables         map[string]any            `json:"promptVariables"`
+					SubAgentPromptVariables map[string]map[string]any `json:"subAgentPromptVariables"`
+				}
+				decoder := json.NewDecoder(r.Body)
+				decoder.DisallowUnknownFields()
+				if err := decoder.Decode(&req); err != nil || req.Query != "你好" ||
+					req.PromptVariables["topic"] != "primary" || req.SubAgentPromptVariables["review"]["topic"] != "specialist" {
 					t.Errorf("body=%+v err=%v", req, err)
 				}
 				w.WriteHeader(status)
@@ -312,9 +318,13 @@ func TestSendMessageProtocol(t *testing.T) {
 			run, err := client.Sessions.SendMessage(
 				t.Context(),
 				&sdk.SendMessageRequest{
-					SessionID:      "session",
-					IdempotencyKey: "question-1",
-					Query:          "你好",
+					SessionID:       "session",
+					IdempotencyKey:  "question-1",
+					Query:           "你好",
+					PromptVariables: map[string]any{"topic": "primary"},
+					SubAgentPromptVariables: map[string]map[string]any{
+						"review": {"topic": "specialist"},
+					},
 				},
 			)
 			created := run != nil && run.Created

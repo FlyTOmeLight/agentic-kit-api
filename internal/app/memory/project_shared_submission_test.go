@@ -77,6 +77,7 @@ func TestProjectSharedRecallFromChatAndApplicationHTTP(t *testing.T) {
 	)
 
 	agentConfig := agent.AgentConfig{
+		Prompt:   &agent.PromptSpec{Inline: "System instructions."},
 		Model:    agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
 		MaxTurns: 5,
 	}

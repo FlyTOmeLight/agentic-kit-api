@@ -5,12 +5,45 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"gorm.io/gorm"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 )
+
+func TestSubmitSpanRecordsFrozenPromptIdentity(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	_, span := provider.Tracer("test").Start(t.Context(), "durable.submit")
+	manifest := &execution.PromptManifest{
+		ArtifactID: "prompt-asset", VersionURI: "version-uri", Version: "2", VariablesDigest: "sha256:digest",
+	}
+	endSubmitSpan(span, &Run{ID: "run", Spec: Spec{PromptManifest: manifest, SystemPrompt: "private text"}}, nil)
+	attributes := map[string]attribute.Value{}
+	for _, item := range recorder.Ended()[0].Attributes() {
+		attributes[string(item.Key)] = item.Value
+		if item.Value.AsString() == "private text" {
+			t.Fatal("span includes rendered prompt text")
+		}
+	}
+	for name, value := range map[string]string{
+		"prompt.artifact_id": manifest.ArtifactID, "prompt.id": manifest.ArtifactID,
+		"prompt.version_uri": manifest.VersionURI, "prompt.version": manifest.Version,
+		"prompt.variables_digest": manifest.VariablesDigest,
+	} {
+		if attributes[name].Type() != attribute.STRING || attributes[name].AsString() != value {
+			t.Errorf("attribute %s = %v, want %q", name, attributes[name], value)
+		}
+	}
+	if v := attributes["prompt.version_number"]; v.Type() != attribute.INT64 || v.AsInt64() != 2 {
+		t.Errorf("attribute prompt.version_number = %v (%v), want int64(2)", v, v.Type())
+	}
+}
 
 const (
 	businessTraceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"

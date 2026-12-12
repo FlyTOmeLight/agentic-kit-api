@@ -164,11 +164,16 @@ func (store *tenantArtifactStore) GetPayload(context.Context, client.Identity, s
 
 func (store *tenantArtifactStore) Close() error { return nil }
 
+func (*tenantArtifactStore) ResolvePrompt(context.Context, client.Identity, string) (*client.ResolvedPrompt, error) {
+	return nil, errors.New("unexpected prompt resolution")
+}
+
 func TestSubmissionTenantRequestKeyIsolation(t *testing.T) {
 	for _, kind := range []string{"chat", "application"} {
 		t.Run(kind, func(t *testing.T) {
 			store := tenantTestStore(t)
 			config := agent.AgentConfig{
+				Prompt:   &agent.PromptSpec{Inline: "System instructions."},
 				Model:    agent.ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
 				MaxTurns: 5,
 			}
@@ -244,7 +249,7 @@ func TestSubmissionTenantRequestKeyIsolation(t *testing.T) {
 							session.ID,
 							key,
 							"query", nil,
-							time.Minute,
+							nil, nil, time.Minute,
 							3,
 							memory.SelectionOff,
 							memory.RecallFilter{},

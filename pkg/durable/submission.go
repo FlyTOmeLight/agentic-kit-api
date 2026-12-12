@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,19 +133,21 @@ func (tx *Tx) submit(
 			return err
 		}
 		prepared, err := prepare(ctx, tx.db, execution.SubmissionFacts{
-			PricingSnapshot: cmd.PricingSnapshot,
-			Skills:          cmd.Skills,
-			SubAgents:       cmd.SubAgents,
-			Owner:           cmd.Owner,
-			SessionID:       sessionID,
-			SessionAgentID:  sessionAgentID,
-			GoalID:          cmd.GoalID,
-			Kind:            cmd.Kind,
-			Query:           cmd.Query,
-			ExecutionSpec:   cmd.ExecutionSpec,
-			Attachments:     cmd.Attachments,
-			Memory:          cmd.Memory,
-			MemoryFilter:    cmd.MemoryFilter,
+			SystemInstruction: cmd.SystemInstruction,
+			PromptManifest:    execution.ClonePromptManifest(cmd.PromptManifest),
+			PricingSnapshot:   cmd.PricingSnapshot,
+			Skills:            cmd.Skills,
+			SubAgents:         cmd.SubAgents,
+			Owner:             cmd.Owner,
+			SessionID:         sessionID,
+			SessionAgentID:    sessionAgentID,
+			GoalID:            cmd.GoalID,
+			Kind:              cmd.Kind,
+			Query:             cmd.Query,
+			ExecutionSpec:     cmd.ExecutionSpec,
+			Attachments:       cmd.Attachments,
+			Memory:            cmd.Memory,
+			MemoryFilter:      cmd.MemoryFilter,
 		})
 		if err != nil {
 			return err
@@ -188,6 +191,7 @@ func (tx *Tx) submit(
 			"request_key":      cmd.RequestKey,
 			"request_hash":     cmd.RequestHash,
 			"trace_parent":     telemetry.ExtractTraceParent(ctx),
+			"routing_bucket":   "direct",
 			"spec":             string(data),
 			"context_snapshot": string(snapshotData),
 			"status":           Queued,
@@ -357,6 +361,21 @@ func startSubmitSpan(ctx context.Context) (context.Context, trace.Span) {
 func endSubmitSpan(span trace.Span, run *Run, err error) {
 	if run != nil {
 		span.SetAttributes(attribute.String("run.id", run.ID), attribute.String("session.id", run.SessionID))
+		if manifest := run.Spec.PromptManifest; manifest != nil {
+			attrs := []attribute.KeyValue{
+				attribute.String("prompt.artifact_id", manifest.ArtifactID),
+				attribute.String("prompt.id", manifest.ArtifactID),
+				attribute.String("prompt.version_uri", manifest.VersionURI),
+				attribute.String("prompt.version", manifest.Version),
+				attribute.String("prompt.variables_digest", manifest.VariablesDigest),
+			}
+			if versionNumber, parseErr := strconv.ParseInt(manifest.Version, 10, 64); parseErr == nil {
+				attrs = append(attrs, attribute.Int64("prompt.version_number", versionNumber))
+			} else {
+				attrs = append(attrs, attribute.String("prompt.version_number", manifest.Version))
+			}
+			span.SetAttributes(attrs...)
+		}
 	}
 	if err != nil {
 		span.RecordError(err)

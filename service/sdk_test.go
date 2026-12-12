@@ -36,6 +36,7 @@ func TestSDKConversation(t *testing.T) {
 		ctx, &sdk.CreateAgentRequest{
 			Name: "SDK agent",
 			Config: sdk.AgentConfig{
+				Prompt:   &sdk.PromptSpec{Inline: "System instructions."},
 				Model:    sdk.ModelSpec{Name: "test", BaseURL: "http://localhost:11434/v1"},
 				MaxTurns: 5,
 			},

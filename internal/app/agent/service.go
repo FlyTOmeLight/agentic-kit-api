@@ -56,17 +56,32 @@ type service struct {
 	db             *gorm.DB
 	artifact       artifactVersions
 	browserEnabled bool
+	tenantRead     access.TenantReadCheck
+	projectRead    access.ProjectReadCheck
 	collections    sync.Map // agentID → artifact collection ID
 }
 
 type artifactVersions interface {
+	client.PromptResolver
 	EnsureCollection(context.Context, client.Identity, string) (string, error)
 	PublishVersion(context.Context, client.Identity, string, string, []byte) (client.VersionRef, error)
 	GetPayload(context.Context, client.Identity, string, string) ([]byte, error)
 }
 
-func NewService(db *gorm.DB, artifact artifactVersions, browserEnabled ...bool) Service {
-	return &service{db: db, artifact: artifact, browserEnabled: len(browserEnabled) > 0 && browserEnabled[0]}
+func NewService(
+	db *gorm.DB,
+	artifact artifactVersions,
+	browserEnabled bool,
+	projectRead access.ProjectReadCheck,
+	tenantRead access.TenantReadCheck,
+) Service {
+	return &service{
+		db:             db,
+		artifact:       artifact,
+		browserEnabled: browserEnabled,
+		projectRead:    projectRead,
+		tenantRead:     tenantRead,
+	}
 }
 
 func recordError(err error) error {
@@ -129,6 +144,9 @@ func (s *service) CreateAgent(
 		}
 		row.TenantID, row.ProjectID = scope.TenantID, scope.ProjectID
 	}
+	if err := s.preflightDraftPrompts(ctx, row); err != nil {
+		return nil, err
+	}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return nil, err
 	}
@@ -175,6 +193,19 @@ func (s *service) UpdateAgent(
 	if err := validateSubAgentReferences(id, config); err != nil {
 		return nil, err
 	}
+	if len(promptURIs(config)) > 0 {
+		row, err := table.GetAgent(s.db.WithContext(ctx), owner, id)
+		if err != nil {
+			return nil, recordError(err)
+		}
+		if row.Revision != revision {
+			return nil, agent.ErrConflict
+		}
+		row.Draft = config
+		if err := s.preflightDraftPrompts(ctx, row); err != nil {
+			return nil, err
+		}
+	}
 	var row table.Agent
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		locked, err := table.LockAgent(tx, owner, id)
@@ -203,7 +234,7 @@ func (s *service) PublishAgent(
 	owner, id string,
 	revision int64,
 ) (*durable.AgentVersion, error) {
-	var draft agent.AgentConfig
+	var source table.Agent
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		row, err := table.LockAgent(tx, owner, id)
 		if err != nil {
@@ -223,10 +254,10 @@ func (s *service) PublishAgent(
 			if err != nil {
 				return recordError(err)
 			}
-			draft = row.Draft
+			source = row
 			return &publishedExists{number: version.Number, createdAt: version.CreatedAt}
 		}
-		draft = row.Draft
+		source = row
 		return nil
 	})
 	var exists *publishedExists
@@ -234,19 +265,23 @@ func (s *service) PublishAgent(
 		return &durable.AgentVersion{
 			AgentID:   id,
 			Number:    exists.number,
-			Config:    draft,
+			Config:    source.Draft,
 			CreatedAt: exists.createdAt.UTC(),
 		}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	draft := source.Draft
 	payload, err := json.Marshal(draft)
 	if err != nil {
 		return nil, err
 	}
 	if len(payload) > maxPayloadBytes {
 		return nil, agent.ErrInvalid
+	}
+	if err := s.preflightAgentPrompts(ctx, identity, source); err != nil {
+		return nil, err
 	}
 	artifactID, err := s.collection(ctx, identity, id)
 	if err != nil {
@@ -319,8 +354,8 @@ func (s *service) AgentVersion(
 	if err != nil {
 		return nil, err
 	}
-	var config agent.AgentConfig
-	if err = json.Unmarshal(payload, &config); err != nil {
+	config, err := agent.DecodeStoredConfig(payload)
+	if err != nil {
 		return nil, fmt.Errorf("artifact version payload is not an agent config: %w", err)
 	}
 	return &durable.AgentVersion{

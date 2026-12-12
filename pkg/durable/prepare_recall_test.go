@@ -285,9 +285,9 @@ func submitApplicationWithMemory(
 func publishTestAgent(t *testing.T, s *Store, owner string) string {
 	t.Helper()
 	a := createAgentFixture(t, s, owner, "app", AgentConfig{
-		SystemPrompt: "v1",
-		Model:        ModelSpec{Name: "local", BaseURL: "http://model.test/v1"},
-		MaxTurns:     5,
+		Prompt:   &PromptSpec{Inline: "v1"},
+		Model:    ModelSpec{Name: "local", BaseURL: "http://model.test/v1"},
+		MaxTurns: 5,
 	})
 	publishAgentFixture(t, s, owner, a.ID, a.Revision)
 	return a.ID

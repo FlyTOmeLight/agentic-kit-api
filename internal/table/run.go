@@ -24,18 +24,19 @@ type ExecutionSnapshot struct {
 	Filesystem *execution.FilesystemBinding `json:"filesystem,omitempty"`
 	Scope      *workspace.Scope             `json:"scope,omitempty"`
 
-	AgentID       string                       `json:"agentID"`
-	ConfigVersion string                       `json:"configVersion"`
-	Query         string                       `json:"query"`
-	SystemPrompt  string                       `json:"systemPrompt"`
-	Model         agent.ModelSpec              `json:"model"`
-	Tools         []agent.ToolSpec             `json:"tools,omitempty"`
-	MCPServers    []agent.MCPServerSpec        `json:"mcpServers,omitempty"`
-	Skills        []execution.SkillSnapshot    `json:"skills,omitempty"`
-	MaxTurns      int                          `json:"maxTurns"`
-	History       []execution.Message          `json:"history,omitempty"`
-	SelfDelegate  bool                         `json:"selfDelegate,omitempty"`
-	SubAgents     []execution.SubAgentSnapshot `json:"subAgents,omitempty"`
+	AgentID        string                       `json:"agentID"`
+	ConfigVersion  string                       `json:"configVersion"`
+	Query          string                       `json:"query"`
+	SystemPrompt   string                       `json:"systemPrompt"`
+	PromptManifest *execution.PromptManifest    `json:"promptManifest,omitempty"`
+	Model          agent.ModelSpec              `json:"model"`
+	Tools          []agent.ToolSpec             `json:"tools,omitempty"`
+	MCPServers     []agent.MCPServerSpec        `json:"mcpServers,omitempty"`
+	Skills         []execution.SkillSnapshot    `json:"skills,omitempty"`
+	MaxTurns       int                          `json:"maxTurns"`
+	History        []execution.Message          `json:"history,omitempty"`
+	SelfDelegate   bool                         `json:"selfDelegate,omitempty"`
+	SubAgents      []execution.SubAgentSnapshot `json:"subAgents,omitempty"`
 }
 
 type Run struct {
@@ -47,6 +48,7 @@ type Run struct {
 	RequestKey              string                    `gorm:"type:text;not null;uniqueIndex:durable_run_owner_id_request_key_key,priority:3"`
 	RequestHash             string                    `gorm:"type:text;not null"`
 	TraceParent             string                    `gorm:"type:text;not null;default:''"`
+	RoutingBucket           string                    `gorm:"type:text;not null;default:'direct'"`
 	Spec                    ExecutionSnapshot         `gorm:"serializer:json;type:jsonb;not null"`
 	ContextSnapshot         ContextSnapshot           `gorm:"type:text;not null;default:'{}'"`
 	State                   json.RawMessage           `gorm:"serializer:json;type:jsonb;not null;default:'{}'"`

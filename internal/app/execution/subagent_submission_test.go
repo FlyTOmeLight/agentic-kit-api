@@ -82,6 +82,7 @@ func TestSubmissionFreezesConfiguredSubAgents(t *testing.T) {
 			identity := client.Identity{TenantID: "tenant"}
 			artifact := &subAgentArtifactStore{versions: make(map[string][]byte)}
 			parent := agent.AgentConfig{
+				Prompt:   &agent.PromptSpec{Inline: "System instructions."},
 				Model:    agent.ModelSpec{Name: "parent-model", BaseURL: "https://parent.test"},
 				MaxTurns: 5,
 			}
@@ -90,8 +91,8 @@ func TestSubmissionFreezesConfiguredSubAgents(t *testing.T) {
 					Name:    "research-model",
 					BaseURL: "https://research.test",
 				},
-				MaxTurns:     3,
-				SystemPrompt: "research v1",
+				MaxTurns: 3,
+				Prompt:   &agent.PromptSpec{Inline: "research v1"},
 				SubAgents: []agent.SubAgentSpec{
 					{Name: "nested", Description: "Nested reference", AgentID: "unresolved"},
 				},
@@ -102,8 +103,8 @@ func TestSubmissionFreezesConfiguredSubAgents(t *testing.T) {
 					Name:    "review-model",
 					BaseURL: "https://review.test",
 				},
-				MaxTurns:     4,
-				SystemPrompt: "review v2",
+				MaxTurns: 4,
+				Prompt:   &agent.PromptSpec{Inline: "review v2"},
 				MCPServers: []agent.MCPServerSpec{
 					{
 						Name:          "review",
@@ -156,7 +157,7 @@ func TestSubmissionFreezesConfiguredSubAgents(t *testing.T) {
 						session.ID,
 						"key",
 						"query", nil,
-						time.Minute,
+						nil, nil, time.Minute,
 						3,
 						memory.SelectionOff,
 						memory.RecallFilter{},
@@ -181,7 +182,7 @@ func TestSubmissionFreezesConfiguredSubAgents(t *testing.T) {
 				if sub.AgentID != reference.AgentID || sub.ConfigVersion != fmt.Sprint(index+1) {
 					t.Fatalf("frozen sub-agent version %d = %+v", index, sub)
 				}
-				if sub.SystemPrompt != config.SystemPrompt || sub.MaxTurns != config.MaxTurns {
+				if sub.SystemPrompt != config.Prompt.Inline || sub.MaxTurns != config.MaxTurns {
 					t.Fatalf("frozen sub-agent %d = %+v", index, sub)
 				}
 				if !reflect.DeepEqual(sub.Model, config.Model) {
@@ -215,7 +216,11 @@ func TestSubmissionChecksSubAgentReferencesAndFilesystem(t *testing.T) {
 	identity := client.Identity{TenantID: "tenant"}
 	artifact := &subAgentArtifactStore{versions: make(map[string][]byte)}
 	svc := NewService(store, artifact)
-	config := agent.AgentConfig{Model: agent.ModelSpec{Name: "model", BaseURL: "https://model.test"}, MaxTurns: 5}
+	config := agent.AgentConfig{
+		Prompt:   &agent.PromptSpec{Inline: "System instructions."},
+		Model:    agent.ModelSpec{Name: "model", BaseURL: "https://model.test"},
+		MaxTurns: 5,
+	}
 	filesystemConfig := config
 	filesystemConfig.Toolsets = []string{"filesystem"}
 	historicalInvalid := config
@@ -270,7 +275,7 @@ func TestSubmissionChecksSubAgentReferencesAndFilesystem(t *testing.T) {
 				session.ID,
 				durable.NewID(),
 				"query", nil,
-				time.Minute,
+				nil, nil, time.Minute,
 				3,
 				memory.SelectionOff,
 				memory.RecallFilter{},
@@ -327,7 +332,11 @@ func TestBrowserSubmissionGateAndSandboxBinding(t *testing.T) {
 	ctx := access.WithScope(context.Background(), access.Scope{TenantID: "tenant"})
 	identity := client.Identity{TenantID: "tenant"}
 	artifact := &subAgentArtifactStore{versions: make(map[string][]byte)}
-	plain := agent.AgentConfig{Model: agent.ModelSpec{Name: "model", BaseURL: "https://model.test"}, MaxTurns: 5}
+	plain := agent.AgentConfig{
+		Prompt:   &agent.PromptSpec{Inline: "System instructions."},
+		Model:    agent.ModelSpec{Name: "model", BaseURL: "https://model.test"},
+		MaxTurns: 5,
+	}
 	child := plain
 	child.Toolsets = []string{agent.ToolsetBrowser}
 	child.Browser = &agent.BrowserPolicy{AllowedDomains: []string{"child.test"}}
@@ -387,7 +396,7 @@ func TestBrowserSubmissionGateAndSandboxBinding(t *testing.T) {
 			key,
 			"query",
 			nil,
-			time.Minute,
+			nil, nil, time.Minute,
 			3,
 			memory.SelectionOff,
 			memory.RecallFilter{},

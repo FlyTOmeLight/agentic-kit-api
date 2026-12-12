@@ -40,9 +40,9 @@ func TestSessionForkHTTPAndSDK(t *testing.T) {
 	createdAgent, err := projClient.Agents.Create(t.Context(), &sdk.CreateAgentRequest{
 		Name: "fork-agent",
 		Config: sdk.AgentConfig{
-			SystemPrompt: "hello",
-			Model:        sdk.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
-			MaxTurns:     3,
+			Prompt:   &sdk.PromptSpec{Inline: "hello"},
+			Model:    sdk.ModelSpec{Name: "m", BaseURL: "https://model.test/v1"},
+			MaxTurns: 3,
 		},
 	})
 	if err != nil {

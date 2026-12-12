@@ -240,7 +240,8 @@ func TestGoalWorkspaceWorkerKubernetesE2E(t *testing.T) {
 	agent, err := client.Agents.Create(ctx, &sdk.CreateAgentRequest{
 		Name: "workspace-goal",
 		Config: sdk.AgentConfig{
-			Model: sdk.ModelSpec{Name: "workspace-test", BaseURL: model.URL + "/v1"}, MaxTurns: 4,
+			Prompt: &sdk.PromptSpec{Inline: "System instructions."},
+			Model:  sdk.ModelSpec{Name: "workspace-test", BaseURL: model.URL + "/v1"}, MaxTurns: 4,
 			Toolsets: []string{"filesystem"},
 		},
 	})

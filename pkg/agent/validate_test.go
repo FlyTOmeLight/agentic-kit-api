@@ -10,6 +10,7 @@ import (
 
 func TestValidateAgentConfigMCPServers(t *testing.T) {
 	config := AgentConfig{
+		Prompt:   &PromptSpec{Inline: "System instructions."},
 		Model:    ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
 		MaxTurns: 1,
 	}
@@ -199,6 +200,7 @@ func TestValidateAgentConfigRejectsReservedOrProprietaryTools(t *testing.T) {
 	} {
 		t.Run(test.name+"/"+test.kind, func(t *testing.T) {
 			cfg := AgentConfig{
+				Prompt:   &PromptSpec{Inline: "System instructions."},
 				Model:    ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
 				MaxTurns: 1,
 				Tools: []ToolSpec{{
@@ -218,7 +220,8 @@ func TestValidateAgentConfigRejectsReservedOrProprietaryTools(t *testing.T) {
 
 func TestMemoryToolsetReservesOnlyItsExplicitSlot(t *testing.T) {
 	cfg := AgentConfig{
-		Model: ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 1,
+		Prompt: &PromptSpec{Inline: "System instructions."},
+		Model:  ModelSpec{Name: "test", BaseURL: "http://model.test/v1"}, MaxTurns: 1,
 		Tools: make([]ToolSpec, 127),
 	}
 	for i := range cfg.Tools {
@@ -267,6 +270,7 @@ func TestValidateSubAgentSpecs(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := AgentConfig{
+				Prompt:       &PromptSpec{Inline: "System instructions."},
 				Model:        ModelSpec{Name: "test", BaseURL: "http://model.test/v1"},
 				MaxTurns:     1,
 				SelfDelegate: true,
@@ -299,6 +303,7 @@ func TestMCPToolNameAndPolicy(t *testing.T) {
 func TestValidateAgentConfigModelBudget(t *testing.T) {
 	maxTokens := func(n int) *int { return &n }
 	base := AgentConfig{
+		Prompt: &PromptSpec{Inline: "System instructions."},
 		Model: ModelSpec{
 			Name:    "test",
 			BaseURL: "http://model.test/v1",
@@ -456,6 +461,7 @@ func TestValidateAgentConfigCredentialEnv(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					cfg := AgentConfig{
+						Prompt:   &PromptSpec{Inline: "System instructions."},
 						Model:    ModelSpec{Name: "test", BaseURL: "https://model.example/v1"},
 						MaxTurns: 1,
 						Tools: []ToolSpec{{
@@ -500,6 +506,7 @@ func TestValidateAgentConfigStaticToolLimit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := AgentConfig{
+				Prompt:       &PromptSpec{Inline: "System instructions."},
 				Model:        ModelSpec{Name: "test", BaseURL: "https://model.example/v1"},
 				MaxTurns:     1,
 				Tools:        tools[:tc.maxTools],
@@ -536,7 +543,9 @@ func TestModelInputModalities(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			model := ModelSpec{Name: "test", BaseURL: "https://model.test", InputModalities: tc.modalities}
 			if err := ValidateAgentConfig(
-				AgentConfig{Model: model, MaxTurns: 1},
+				AgentConfig{
+					Prompt: &PromptSpec{Inline: "System instructions."}, Model: model, MaxTurns: 1,
+				},
 			); !errors.Is(
 				err,
 				tc.wantErr,
@@ -559,6 +568,7 @@ func TestModelInputModalities(t *testing.T) {
 
 func TestBrowserToolsetValidation(t *testing.T) {
 	cfg := AgentConfig{
+		Prompt:   &PromptSpec{Inline: "System instructions."},
 		Model:    ModelSpec{Name: "test", BaseURL: "https://model.test"},
 		MaxTurns: 1,
 		Toolsets: []string{

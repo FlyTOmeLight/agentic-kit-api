@@ -5,6 +5,7 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -107,6 +108,32 @@ type SubAgentSpec struct {
 	Description string `json:"description"`
 	AgentID     string `json:"agentID"`
 	Version     int64  `json:"version,omitempty"`
+
+	// Prompt overrides the referenced Agent version's prompt for this name.
+	Prompt *PromptSpec `json:"prompt,omitempty"`
+}
+
+type PromptSpec struct {
+	Inline      string         `json:"inline,omitempty"`
+	ArtifactURI string         `json:"artifactURI,omitempty"`
+	Defaults    map[string]any `json:"defaults,omitempty"`
+}
+
+func ClonePromptSpec(prompt *PromptSpec) *PromptSpec {
+	if prompt == nil {
+		return nil
+	}
+	cloned := *prompt
+	cloned.Defaults = maps.Clone(prompt.Defaults)
+	for name, value := range cloned.Defaults {
+		switch values := value.(type) {
+		case []string:
+			cloned.Defaults[name] = slices.Clone(values)
+		case []any:
+			cloned.Defaults[name] = slices.Clone(values)
+		}
+	}
+	return &cloned
 }
 
 type SkillRef struct {
@@ -151,7 +178,7 @@ func RequiresFilesystem(toolsets []string) bool {
 type AgentConfig struct {
 	Browser      *BrowserPolicy  `json:"browser,omitempty"`
 	Toolsets     []string        `json:"toolsets,omitempty"`
-	SystemPrompt string          `json:"systemPrompt"`
+	Prompt       *PromptSpec     `json:"prompt" binding:"required"`
 	Model        ModelSpec       `json:"model"`
 	Tools        []ToolSpec      `json:"tools,omitempty"`
 	MCPServers   []MCPServerSpec `json:"mcpServers,omitempty"`
@@ -159,6 +186,25 @@ type AgentConfig struct {
 	MaxTurns     int             `json:"maxTurns"`
 	SubAgents    []SubAgentSpec  `json:"subAgents,omitempty"`
 	SelfDelegate bool            `json:"selfDelegate,omitempty"`
+}
+
+// DecodeStoredConfig decodes a persisted immutable AgentConfig payload,
+// translating legacy payloads that stored top-level systemPrompt into an inline
+// PromptSpec when prompt is absent.
+func DecodeStoredConfig(payload []byte) (AgentConfig, error) {
+	var config AgentConfig
+	if err := json.Unmarshal(payload, &config); err != nil {
+		return AgentConfig{}, err
+	}
+	if config.Prompt == nil {
+		var legacy struct {
+			SystemPrompt string `json:"systemPrompt"`
+		}
+		if err := json.Unmarshal(payload, &legacy); err == nil && legacy.SystemPrompt != "" {
+			config.Prompt = &PromptSpec{Inline: legacy.SystemPrompt}
+		}
+	}
+	return config, nil
 }
 
 type Agent struct {
