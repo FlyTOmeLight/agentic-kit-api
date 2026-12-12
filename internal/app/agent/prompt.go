@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
+	"github.com/FlyTOmeLight/prompt-studio/pkg/promptspec"
 	"gorm.io/gorm"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/client"
@@ -15,22 +17,86 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/memory"
 )
 
-func promptURIs(config agent.AgentConfig) []string {
-	var uris []string
+func artifactPrompts(config agent.AgentConfig) []*agent.PromptSpec {
+	var prompts []*agent.PromptSpec
 	if config.Prompt != nil && config.Prompt.ArtifactURI != "" {
-		uris = append(uris, config.Prompt.ArtifactURI)
+		prompts = append(prompts, config.Prompt)
 	}
 	for _, sub := range config.SubAgents {
 		if sub.Prompt != nil && sub.Prompt.ArtifactURI != "" {
-			uris = append(uris, sub.Prompt.ArtifactURI)
+			prompts = append(prompts, sub.Prompt)
 		}
 	}
-	return uris
+	return prompts
 }
 
 func (s *service) preflightDraftPrompts(ctx context.Context, row table.Agent) error {
 	identity := client.Identity{TenantID: row.TenantID, ProjectID: &row.ProjectID, PropagatedUserID: row.OwnerID}
-	return s.preflightPrompts(ctx, identity, row.OwnerID, row.TenantID, row.ProjectID, promptURIs(row.Draft), nil)
+	return s.preflightPrompts(
+		ctx,
+		identity,
+		row,
+		artifactPrompts(row.Draft),
+		map[string]*client.ResolvedPrompt{},
+		false,
+	)
+}
+
+type childPromptKey struct {
+	id      string
+	version int64
+}
+
+// Keep floating child versions and aliases consistent across both sides of a rollout.
+type rolloutPrompts struct {
+	children map[childPromptKey]*agent.PromptSpec
+	versions map[string]*client.ResolvedPrompt
+}
+
+func newRolloutPrompts() *rolloutPrompts {
+	return &rolloutPrompts{
+		children: make(map[childPromptKey]*agent.PromptSpec),
+		versions: make(map[string]*client.ResolvedPrompt),
+	}
+}
+
+func (s *service) childPrompt(
+	ctx context.Context,
+	identity client.Identity,
+	row table.Agent,
+	sub agent.SubAgentSpec,
+	resolved *rolloutPrompts,
+) (*agent.PromptSpec, error) {
+	key := childPromptKey{id: sub.AgentID, version: sub.Version}
+	if resolved != nil && resolved.children[key] != nil {
+		return resolved.children[key], nil
+	}
+	child, err := table.GetAgent(
+		s.db.WithContext(ctx).Where("tenant_id = ?", row.TenantID),
+		row.OwnerID,
+		sub.AgentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	version := sub.Version
+	if version == 0 {
+		version = child.PublishedVersion
+		if version <= 0 {
+			return nil, nil
+		}
+	}
+	v, err := s.AgentVersion(ctx, identity, row.OwnerID, child.ID, version)
+	if err != nil {
+		return nil, err
+	}
+	if err := agent.ValidatePromptSpec(v.Config.Prompt); err != nil {
+		return nil, agent.ErrInvalid
+	}
+	if resolved != nil {
+		resolved.children[key] = v.Config.Prompt
+	}
+	return v.Config.Prompt, nil
 }
 
 func (s *service) preflightAgentPrompts(
@@ -38,18 +104,14 @@ func (s *service) preflightAgentPrompts(
 	identity client.Identity,
 	row table.Agent,
 	config agent.AgentConfig,
-	resolved map[string]string,
+	resolved *rolloutPrompts,
 ) error {
-	uris := promptURIs(config)
+	prompts := artifactPrompts(config)
 	for i, sub := range config.SubAgents {
 		if sub.Prompt != nil {
 			continue
 		}
-		child, err := table.GetAgent(
-			s.db.WithContext(ctx).Where("tenant_id = ?", row.TenantID),
-			row.OwnerID,
-			sub.AgentID,
-		)
+		prompt, err := s.childPrompt(ctx, identity, row, sub, resolved)
 		// Forward references may be saved and published before the child exists.
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			continue
@@ -57,41 +119,49 @@ func (s *service) preflightAgentPrompts(
 		if err != nil {
 			return recordError(err)
 		}
-		version := sub.Version
-		if version == 0 {
-			version = child.PublishedVersion
-		}
-		if version == 0 {
-			continue
-		}
-		childVersion, err := s.AgentVersion(ctx, identity, row.OwnerID, child.ID, version)
-		if err != nil {
-			return err
-		}
-		if err := agent.ValidatePromptSpec(childVersion.Config.Prompt); err != nil {
-			return agent.ErrInvalid
-		}
-		if childVersion.Config.Prompt.ArtifactURI != "" {
-			uri := childVersion.Config.Prompt.ArtifactURI
-			uris = append(uris, uri)
-			if resolved != nil && strings.Contains(uri, "/aliases/") {
-				config.SubAgents[i].Prompt = childVersion.Config.Prompt
+		if prompt != nil && prompt.ArtifactURI != "" {
+			prompts = append(prompts, prompt)
+			if resolved != nil && strings.Contains(prompt.ArtifactURI, "/aliases/") {
+				config.SubAgents[i].Prompt = prompt
 			}
 		}
 	}
-	return s.preflightPrompts(ctx, identity, row.OwnerID, row.TenantID, row.ProjectID, uris, resolved)
+	var versions map[string]*client.ResolvedPrompt
+	if resolved != nil {
+		versions = resolved.versions
+	} else {
+		versions = make(map[string]*client.ResolvedPrompt, len(prompts))
+	}
+	if err := s.preflightPrompts(ctx, identity, row, prompts, versions, resolved != nil); err != nil {
+		return err
+	}
+	// A URI can be shared by different mounts with different defaults.
+	for _, p := range prompts {
+		if len(p.Defaults) == 0 {
+			continue
+		}
+		if err := validatePromptDefaults(
+			versions[p.ArtifactURI].Payload.VariablesSchema,
+			p.Defaults,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *service) preflightPrompts(
 	ctx context.Context,
 	identity client.Identity,
-	owner, tenantID, projectID string,
-	uris []string,
-	resolved map[string]string,
+	row table.Agent,
+	prompts []*agent.PromptSpec,
+	versions map[string]*client.ResolvedPrompt,
+	lock bool,
 ) error {
-	if len(uris) == 0 {
+	if len(prompts) == 0 {
 		return nil
 	}
+	owner, tenantID, projectID := row.OwnerID, row.TenantID, row.ProjectID
 	scope := access.Scope{TenantID: tenantID, ProjectID: projectID}
 	verified, ok := access.FromContext(ctx)
 	if !ok || verified.TenantID != tenantID || tenantID != identity.TenantID ||
@@ -99,7 +169,8 @@ func (s *service) preflightPrompts(
 		return agent.ErrInvalid
 	}
 	var requiresTenantRead, requiresProjectRead bool
-	for _, uri := range uris {
+	for _, p := range prompts {
+		uri := p.ArtifactURI
 		ref, err := client.PromptURIInScope(identity, uri)
 		if err != nil {
 			return err
@@ -138,13 +209,9 @@ func (s *service) preflightPrompts(
 			return memory.ErrForbidden
 		}
 	}
-	seen := make(map[string]bool, len(uris))
-	for _, uri := range uris {
-		if seen[uri] {
-			continue
-		}
-		seen[uri] = true
-		if _, ok := resolved[uri]; ok {
+	for _, p := range prompts {
+		uri := p.ArtifactURI
+		if versions[uri] != nil {
 			continue
 		}
 		prompt, err := s.artifact.ResolvePrompt(ctx, identity, uri)
@@ -154,10 +221,10 @@ func (s *service) preflightPrompts(
 			}
 			return err
 		}
-		if resolved != nil {
-			if prompt == nil {
-				return agent.ErrInvalid
-			}
+		if prompt == nil {
+			return agent.ErrInvalid
+		}
+		if lock {
 			fixed, err := client.PromptURIInScope(identity, prompt.VersionURI)
 			ref, _ := client.PromptURIInScope(identity, uri)
 			if err != nil || fixed.VersionID == "" || fixed.ArtifactID != ref.ArtifactID ||
@@ -165,8 +232,18 @@ func (s *service) preflightPrompts(
 				ref.VersionID != "" && ref.VersionID != fixed.VersionID {
 				return agent.ErrInvalid
 			}
-			resolved[uri] = prompt.VersionURI
 		}
+		versions[uri] = prompt
+	}
+	return nil
+}
+
+// Required values may still be supplied by the caller at submission time.
+func validatePromptDefaults(schema, defaults map[string]any) error {
+	relaxed := maps.Clone(schema)
+	delete(relaxed, "required")
+	if _, err := promptspec.MergeVariables(relaxed, defaults, nil); err != nil {
+		return fmt.Errorf("%w: incompatible prompt defaults: %w", agent.ErrInvalid, err)
 	}
 	return nil
 }

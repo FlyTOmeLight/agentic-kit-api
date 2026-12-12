@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"gorm.io/gorm"
@@ -142,6 +143,14 @@ func (s *service) UpdateAgentRollout(
 	return &out, nil
 }
 
+func rolloutOverride(override, source *agent.PromptSpec) *agent.PromptSpec {
+	next := *override
+	if next.ArtifactURI != "" && next.Defaults == nil && source != nil && len(source.Defaults) > 0 {
+		next.Defaults = maps.Clone(source.Defaults)
+	}
+	return &next
+}
+
 func (s *service) prepareRollout(
 	ctx context.Context,
 	identity client.Identity,
@@ -162,22 +171,34 @@ func (s *service) prepareRollout(
 		candidate = existing.Config
 	}
 	if req.PromptOverride != nil {
-		candidate.Prompt = req.PromptOverride
+		candidate.Prompt = rolloutOverride(req.PromptOverride, primary.Config.Prompt)
 	}
+	resolved := newRolloutPrompts()
 	matched := 0
 	for i, sub := range candidate.SubAgents {
-		if override, ok := req.SubAgentPromptOverrides[sub.Name]; ok {
-			if override == nil {
-				return nil, 0, nil, agent.ErrInvalid
-			}
-			candidate.SubAgents[i].Prompt = override
-			matched++
+		override, ok := req.SubAgentPromptOverrides[sub.Name]
+		if !ok {
+			continue
 		}
+		if override == nil {
+			return nil, 0, nil, agent.ErrInvalid
+		}
+		source := sub.Prompt
+		if source == nil && override.ArtifactURI != "" && override.Defaults == nil {
+			source, err = s.childPrompt(ctx, identity, row, sub, resolved)
+			if err != nil {
+				return nil, 0, nil, recordError(err)
+			}
+			if source == nil {
+				return nil, 0, nil, agent.ErrConflict
+			}
+		}
+		candidate.SubAgents[i].Prompt = rolloutOverride(override, source)
+		matched++
 	}
 	if matched != len(req.SubAgentPromptOverrides) {
 		return nil, 0, nil, agent.ErrInvalid
 	}
-	resolved := map[string]string{}
 	primaryChanged, err := s.lockRolloutPrompts(ctx, identity, row, &primary.Config, resolved)
 	if err != nil {
 		return nil, 0, nil, err
@@ -238,7 +259,7 @@ func (s *service) lockRolloutPrompts(
 	identity client.Identity,
 	row table.Agent,
 	config *agent.AgentConfig,
-	resolved map[string]string,
+	resolved *rolloutPrompts,
 ) (bool, error) {
 	if err := s.validateConfig(*config); err != nil {
 		return false, err
@@ -251,11 +272,11 @@ func (s *service) lockRolloutPrompts(
 	}
 	changed := false
 	lock := func(p *agent.PromptSpec) *agent.PromptSpec {
-		if p == nil || p.ArtifactURI == "" || resolved[p.ArtifactURI] == p.ArtifactURI {
+		if p == nil || p.ArtifactURI == "" || resolved.versions[p.ArtifactURI].VersionURI == p.ArtifactURI {
 			return p
 		}
 		fixed := *p
-		fixed.ArtifactURI = resolved[p.ArtifactURI]
+		fixed.ArtifactURI = resolved.versions[p.ArtifactURI].VersionURI
 		changed = true
 		return &fixed
 	}

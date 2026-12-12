@@ -204,7 +204,7 @@ func (s *service) UpdateAgent(
 	if err := validateSubAgentReferences(id, config); err != nil {
 		return nil, err
 	}
-	if len(promptURIs(config)) > 0 {
+	if len(artifactPrompts(config)) > 0 {
 		row, err := table.GetAgent(s.db.WithContext(ctx), owner, id)
 		if err != nil {
 			return nil, recordError(err)
@@ -299,7 +299,7 @@ func (s *service) PublishAgent(
 	key := publishKey(id, revision)
 	if source.CanaryVersion != nil {
 		draft.SubAgents = slices.Clone(draft.SubAgents)
-		changed, err := s.lockRolloutPrompts(ctx, identity, source, &draft, map[string]string{})
+		changed, err := s.lockRolloutPrompts(ctx, identity, source, &draft, newRolloutPrompts())
 		if err != nil {
 			return nil, err
 		}
