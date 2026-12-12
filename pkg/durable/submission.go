@@ -40,7 +40,7 @@ func validateSubmitCommand(cmd execution.SubmitCommand) error {
 			input.Scope.TaskID == "" || input.Scope.RoundID == "" ||
 			strings.TrimSpace(input.Query) == "" ||
 			cmd.TTL < time.Second || cmd.TTL > 24*time.Hour ||
-			input.AgentID == "" || input.AgentVersion < 1 {
+			input.AgentID == "" || input.AgentVersion < 0 {
 			return ErrInvalid
 		}
 	default:
@@ -121,13 +121,28 @@ func (tx *Tx) submit(
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		sessionID, sessionAgentID, err := lockSubmitSession(ctx, tx.db, cmd)
+		sessionRow, err := lockSubmitSession(ctx, tx.db, cmd)
 		if err != nil {
 			return err
 		}
-		sessionRow, err := table.GetSession(tx.db.WithContext(ctx), cmd.Owner, sessionID)
-		if err != nil {
-			return recordError(err)
+		sessionID, sessionAgentID := sessionRow.ID, sessionRow.AgentID
+		if cmd.Kind == execution.SubmitApplication && cmd.ExecutionSpec.AgentVersion > 0 {
+			if sessionRow.PinnedAgentVersion > 0 &&
+				sessionRow.PinnedAgentVersion != cmd.ExecutionSpec.AgentVersion {
+				return ErrConflict
+			}
+		} else if sessionRow.PinnedAgentVersion > 0 && cmd.ExpectedAgentVersion != 0 {
+			if sessionRow.PinnedAgentVersion != cmd.ExpectedAgentVersion {
+				return &RouteChangedError{
+					Version: sessionRow.PinnedAgentVersion,
+					Bucket:  primaryIfEmpty(sessionRow.RoutingBucket),
+				}
+			}
+			// A promotion can change the bucket without changing the version.
+			cmd.RoutingBucket = primaryIfEmpty(sessionRow.RoutingBucket)
+		}
+		if cmd.RoutingBucket == "" {
+			cmd.RoutingBucket = "direct"
 		}
 		if err = ensureNoActiveRun(table.TenantQuery(ctx, tx.db), cmd.Owner, sessionID); err != nil {
 			return err
@@ -151,6 +166,14 @@ func (tx *Tx) submit(
 		})
 		if err != nil {
 			return err
+		}
+		// Older callers supply the version only through PrepareSubmission.
+		if sessionRow.PinnedAgentVersion > 0 &&
+			prepared.Spec.ConfigVersion != strconv.FormatInt(sessionRow.PinnedAgentVersion, 10) {
+			return &RouteChangedError{
+				Version: sessionRow.PinnedAgentVersion,
+				Bucket:  primaryIfEmpty(sessionRow.RoutingBucket),
+			}
 		}
 		if err = execution.ValidateAttachments(prepared.Spec.Attachments); err != nil {
 			return err
@@ -191,7 +214,7 @@ func (tx *Tx) submit(
 			"request_key":      cmd.RequestKey,
 			"request_hash":     cmd.RequestHash,
 			"trace_parent":     telemetry.ExtractTraceParent(ctx),
-			"routing_bucket":   "direct",
+			"routing_bucket":   cmd.RoutingBucket,
 			"spec":             string(data),
 			"context_snapshot": string(snapshotData),
 			"status":           Queued,
@@ -235,77 +258,88 @@ func (tx *Tx) submit(
 	return execution.Submission{Run: run, Created: created}, nil
 }
 
-func lockSubmitSession(ctx context.Context, tx *gorm.DB, cmd execution.SubmitCommand) (string, string, error) {
-	switch cmd.Kind {
-	case execution.SubmitChat:
-		var conversation table.Session
-		q := table.TenantQuery(ctx, tx).Where("owner_id = ? AND id = ?", cmd.Owner, cmd.SessionID)
-		if scope, scoped := access.FromContext(ctx); scoped {
-			q = q.Where("project_id = ?", scope.ProjectID)
-		}
-		if err := q.
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			Take(&conversation).
-			Error; err != nil {
-			return "", "", recordError(err)
-		}
-		return conversation.ID, conversation.AgentID, nil
-	case execution.SubmitApplication:
-		input := cmd.ExecutionSpec
-		if strings.TrimSpace(input.SessionID) != "" {
-			var session table.Session
-			err := table.TenantQuery(ctx, tx).Where("owner_id = ? AND id = ?", cmd.Owner, input.SessionID).
-				Clauses(clause.Locking{Strength: "UPDATE"}).
-				Take(&session).
-				Error
-			if err != nil {
-				return "", "", recordError(err)
-			}
-			if session.TenantID != input.Scope.TenantID || session.ProjectID != input.Scope.ProjectID {
-				return "", "", ErrNotFound
-			}
-			// Explicit SessionID on SubmitApplication is restricted to forked sessions
-			// so callers cannot inject application runs into arbitrary chat sessions.
-			if session.ParentSessionID == "" || session.AgentID != input.AgentID {
-				return "", "", ErrConflict
-			}
-			return session.ID, session.AgentID, nil
-		}
-		identity, _ := json.Marshal(
-			[]string{cmd.Owner, input.Scope.TenantID, input.Scope.ProjectID, input.Scope.TaskID},
-		)
-		sessionID := "application_" + Hash(identity)
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", sessionID).Error; err != nil {
-			return "", "", err
-		}
-		// The caller verified the agent exists and belongs to the owner while
-		// prefetching the published config, so the request AgentID is trusted.
-		var session table.Session
-		err := table.TenantQuery(ctx, tx).Where("owner_id = ? AND id = ?", cmd.Owner, sessionID).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			Take(&session).
-			Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			session = table.Session{
-				ID:        sessionID,
-				OwnerID:   cmd.Owner,
-				TenantID:  input.Scope.TenantID,
-				ProjectID: input.Scope.ProjectID,
-				AgentID:   input.AgentID,
-				Title:     input.Scope.TaskID,
-			}
-			if err = tx.Create(&session).Error; err != nil {
-				return "", "", err
-			}
-		} else if err != nil {
-			return "", "", err
-		} else if session.AgentID != input.AgentID {
-			return "", "", ErrConflict
-		}
-		return session.ID, session.AgentID, nil
-	default:
-		return "", "", ErrInvalid
+// RouteChangedError asks the caller to restart preparation outside the transaction.
+type RouteChangedError struct {
+	Version int64
+	Bucket  string
+}
+
+func (*RouteChangedError) Error() string { return "session route changed during submission" }
+
+func (*RouteChangedError) Unwrap() error { return ErrConflict }
+
+// ApplicationSessionID is shared by speculative preparation and locked acceptance.
+func ApplicationSessionID(owner string, input execution.ExecutionSpec) string {
+	if strings.TrimSpace(input.SessionID) != "" {
+		return input.SessionID
 	}
+	identity, _ := json.Marshal([]string{owner, input.Scope.TenantID, input.Scope.ProjectID, input.Scope.TaskID})
+	return "application_" + Hash(identity)
+}
+
+func lockSubmitSession(ctx context.Context, tx *gorm.DB, cmd execution.SubmitCommand) (table.Session, error) {
+	input := cmd.ExecutionSpec
+	application := cmd.Kind == execution.SubmitApplication
+	sessionID := cmd.SessionID
+	implicit := application && strings.TrimSpace(input.SessionID) == ""
+	if application {
+		sessionID = ApplicationSessionID(cmd.Owner, input)
+		if implicit {
+			if err := tx.Exec(
+				"SELECT pg_advisory_xact_lock(hashtextextended(?,0))",
+				sessionID,
+			).Error; err != nil {
+				return table.Session{}, err
+			}
+		}
+	}
+	var session table.Session
+	q := table.TenantQuery(ctx, tx).Where("owner_id = ? AND id = ?", cmd.Owner, sessionID)
+	if scope, scoped := access.FromContext(ctx); scoped {
+		q = q.Where("project_id = ?", scope.ProjectID)
+	}
+	err := q.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&session).Error
+	if implicit && errors.Is(err, gorm.ErrRecordNotFound) {
+		version, bucket := input.AgentVersion, "direct"
+		if version == 0 {
+			row, err := table.GetAgent(
+				tx.Clauses(clause.Locking{Strength: "SHARE"}),
+				cmd.Owner,
+				input.AgentID,
+			)
+			if err != nil {
+				return session, recordError(err)
+			}
+			if row.PublishedVersion <= 0 {
+				return session, ErrConflict
+			}
+			version, bucket = row.RouteSession(sessionID)
+		}
+		session = table.Session{
+			ID:                 sessionID,
+			OwnerID:            cmd.Owner,
+			TenantID:           input.Scope.TenantID,
+			ProjectID:          input.Scope.ProjectID,
+			AgentID:            input.AgentID,
+			Title:              input.Scope.TaskID,
+			PinnedAgentVersion: version,
+			RoutingBucket:      bucket,
+		}
+		err = tx.Create(&session).Error
+	}
+	if err != nil {
+		return session, recordError(err)
+	}
+	if application {
+		if session.TenantID != input.Scope.TenantID || session.ProjectID != input.Scope.ProjectID {
+			return session, ErrNotFound
+		}
+		// Explicit application sessions must be forks, never arbitrary chat sessions.
+		if (!implicit && session.ParentSessionID == "") || session.AgentID != input.AgentID {
+			return session, ErrConflict
+		}
+	}
+	return session, nil
 }
 
 func ensureNoActiveRun(tx *gorm.DB, owner, sessionID string) error {
@@ -360,7 +394,12 @@ func startSubmitSpan(ctx context.Context) (context.Context, trace.Span) {
 
 func endSubmitSpan(span trace.Span, run *Run, err error) {
 	if run != nil {
-		span.SetAttributes(attribute.String("run.id", run.ID), attribute.String("session.id", run.SessionID))
+		span.SetAttributes(
+			attribute.String("run.id", run.ID),
+			attribute.String("session.id", run.SessionID),
+			attribute.String("agent.version", run.Spec.ConfigVersion),
+			attribute.String("agent.routing_bucket", run.RoutingBucket),
+		)
 		if manifest := run.Spec.PromptManifest; manifest != nil {
 			attrs := []attribute.KeyValue{
 				attribute.String("prompt.artifact_id", manifest.ArtifactID),

@@ -117,6 +117,7 @@ func (s *Store) failChildClaim(ctx context.Context, candidate table.Run) error {
 func failClaim(ctx context.Context, tx *gorm.DB, run table.Run, reason string) error {
 	if err := tx.Model(&table.Run{}).Where("id = ?", run.ID).Updates(map[string]any{
 		"status":               Failed,
+		"finished_at":          gorm.Expr("clock_timestamp()"),
 		"epoch":                gorm.Expr("epoch + 1"),
 		"lease_until":          nil,
 		"worker_id":            "",

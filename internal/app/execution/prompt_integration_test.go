@@ -30,6 +30,7 @@ import (
 	execpkg "github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/memory"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/workspace"
+	sdk "github.com/FlyTOmeLight/agentic-kit-api/sdk/go/agenticv1"
 )
 
 func TestArtifactIntegrationPromptFreeze(t *testing.T) {
@@ -374,7 +375,7 @@ func testArtifactPromptFreeze(t *testing.T, tenantShared bool) {
 	persisted, err := store.Get(ctx, owner, first.ID)
 	if err != nil || persisted.Spec.SystemPrompt != wantText ||
 		!reflect.DeepEqual(persisted.Spec.PromptManifest, want) ||
-		persisted.RoutingBucket != "direct" {
+		persisted.RoutingBucket != "primary" {
 		t.Fatalf("persisted run: %+v, err=%v want text=%q manifest=%+v", persisted, err, wantText, want)
 	}
 	snapshot, err := contextbuilder.DecodeSnapshot(contextbuilder.Envelope(persisted.ContextSnapshot))
@@ -394,7 +395,92 @@ func testArtifactPromptFreeze(t *testing.T, tenantShared bool) {
 	if err != nil || claimed.ID != first.ID {
 		t.Fatalf("claim before switch: %+v, %v", claimed, err)
 	}
+	rolloutAgent := register("rollout", rootConfig)
+	rollout, err := agents.UpdateAgentRollout(ctx, identity, owner, sdk.UpdateAgentRolloutRequest{
+		ID: rolloutAgent.AgentID, CreateCanaryFromPublished: true, CanaryWeight: 10,
+		SubAgentPromptOverrides: map[string]*agent.PromptSpec{"first": {ArtifactURI: aliasURI}},
+	})
+	if err != nil || rollout.Agent.PublishedVersion == 1 || rollout.Agent.CanaryVersion == nil ||
+		rollout.Agent.LatestVersion != 3 ||
+		rollout.Agent.Draft.Prompt.ArtifactURI != aliasURI {
+		t.Fatalf("rollout: %+v %v", rollout, err)
+	}
+	if _, err := agents.UpdateAgent(ctx, owner, rolloutAgent.AgentID, "new draft", 1, rootConfig); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		published, err := agents.PublishAgent(ctx, identity, owner, rolloutAgent.AgentID, 2)
+		if err != nil || published.Number != 4 || published.Config.Prompt.ArtifactURI != v1.VersionURI {
+			t.Fatalf("floating primary after publish: %+v %v", published, err)
+		}
+	}
+	// Reproduce a pre-fix candidate pointing to the original floating V1
+	// after publication of a new primary. Both versions must be frozen.
+	type frozenRef struct {
+		id       string
+		number   int64
+		maxTurns int
+	}
+	var frozenVersions []frozenRef
+	for _, promote := range []bool{false, true} {
+		legacy := register("legacy", rootConfig)
+		id := legacy.AgentID
+		if _, err := agents.UpdateAgentRollout(ctx, identity, owner, sdk.UpdateAgentRolloutRequest{
+			ID: id, CanaryVersion: new(int64(1)), CanaryWeight: 0,
+		}); !errors.Is(err, agent.ErrInvalid) {
+			t.Fatalf("primary as zero-weight candidate: %v", err)
+		}
+		newPrimary := rootConfig
+		newPrimary.MaxTurns++
+		if _, err := agents.UpdateAgent(ctx, owner, id, "next", 1, newPrimary); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := agents.PublishAgent(ctx, identity, owner, id, 2); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.DB().
+			Model(&table.Agent{}).
+			Where("id = ?", id).
+			Update("canary_version", 1).
+			Error; err != nil {
+			t.Fatal(err)
+		}
+		req := sdk.UpdateAgentRolloutRequest{ID: id, PromoteCanary: promote}
+		if !promote {
+			req.CanaryWeight = 100
+		}
+		res, err := agents.UpdateAgentRollout(ctx, identity, owner, req)
+		if err != nil || res.Agent.PublishedVersion <= 2 || (res.Agent.CanaryVersion == nil) != promote {
+			t.Fatalf("promote=%t: %+v %v", promote, res, err)
+		}
+		if promote {
+			frozenVersions = append(
+				frozenVersions,
+				frozenRef{id: id, number: res.Agent.PublishedVersion, maxTurns: rootConfig.MaxTurns},
+			)
+		} else {
+			frozenVersions = append(frozenVersions,
+				frozenRef{id: id, number: res.Agent.PublishedVersion, maxTurns: newPrimary.MaxTurns},
+				frozenRef{id: id, number: *res.Agent.CanaryVersion, maxTurns: rootConfig.MaxTurns})
+		}
+	}
 	pointAlias(v2.ID, revision)
+	for _, v := range frozenVersions {
+		frozen, err := agents.AgentVersion(ctx, identity, owner, v.id, v.number)
+		if err != nil || frozen.Config.Prompt.ArtifactURI != v1.VersionURI ||
+			frozen.Config.MaxTurns != v.maxTurns {
+			t.Fatalf("legacy candidate after alias move: %+v %v", frozen, err)
+		}
+	}
+	for _, n := range []int64{rollout.Agent.PublishedVersion, *rollout.Agent.CanaryVersion} {
+		frozen, err := agents.AgentVersion(ctx, identity, owner, rolloutAgent.AgentID, n)
+		if err != nil || frozen.Config.Prompt.ArtifactURI != v1.VersionURI {
+			t.Fatalf("floating version %d: %+v %v", n, frozen, err)
+		}
+		if n == *rollout.Agent.CanaryVersion && frozen.Config.SubAgents[0].Prompt.ArtifactURI != v1.VersionURI {
+			t.Fatal("floating child prompt")
+		}
+	}
 	prior := artifactCalls.Load()
 	if replay, created, err := chat("same-key", vars, subVars); err != nil || created || replay.ID != first.ID {
 		t.Fatalf("same input did not replay: run=%+v created=%t err=%v", replay, created, err)

@@ -23,7 +23,15 @@ func TestSubmitSpanRecordsFrozenPromptIdentity(t *testing.T) {
 	manifest := &execution.PromptManifest{
 		ArtifactID: "prompt-asset", VersionURI: "version-uri", Version: "2", VariablesDigest: "sha256:digest",
 	}
-	endSubmitSpan(span, &Run{ID: "run", Spec: Spec{PromptManifest: manifest, SystemPrompt: "private text"}}, nil)
+	endSubmitSpan(
+		span,
+		&Run{
+			ID:            "run",
+			RoutingBucket: "canary",
+			Spec:          Spec{ConfigVersion: "5", PromptManifest: manifest, SystemPrompt: "private text"},
+		},
+		nil,
+	)
 	attributes := map[string]attribute.Value{}
 	for _, item := range recorder.Ended()[0].Attributes() {
 		attributes[string(item.Key)] = item.Value
@@ -32,6 +40,7 @@ func TestSubmitSpanRecordsFrozenPromptIdentity(t *testing.T) {
 		}
 	}
 	for name, value := range map[string]string{
+		"agent.version": "5", "agent.routing_bucket": "canary",
 		"prompt.artifact_id": manifest.ArtifactID, "prompt.id": manifest.ArtifactID,
 		"prompt.version_uri": manifest.VersionURI, "prompt.version": manifest.Version,
 		"prompt.variables_digest": manifest.VariablesDigest,

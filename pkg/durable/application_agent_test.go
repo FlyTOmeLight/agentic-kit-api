@@ -67,12 +67,27 @@ func TestApplicationsReusePublishedAgentsAndTaskConversations(t *testing.T) {
 			req.AgentVersion = 2
 			req.Scope.RoundID = "round2"
 			req.Query = "revise it"
-			second, _, err := submitExecutionFixture(t, s, "app", "round2", req, time.Minute, changed)
+			if _, _, err = submitExecutionFixture(
+				t,
+				s,
+				"app",
+				"round2",
+				req,
+				time.Minute,
+				changed,
+			); !errors.Is(
+				err,
+				ErrConflict,
+			) {
+				t.Fatalf("explicit version mismatch: %v", err)
+			}
+			req.AgentVersion = 1
+			second, _, err := submitExecutionFixture(t, s, "app", "round2", req, time.Minute, cfgV1)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if second.AgentID != first.AgentID || second.SessionID != first.SessionID ||
-				second.Spec.SystemPrompt != "v2" ||
+				second.Spec.SystemPrompt != "v1" ||
 				len(second.Spec.History) != 2 ||
 				second.Spec.History[1].Content != "first answer" {
 				t.Fatalf("conversation/version lost: %+v", second)
@@ -80,6 +95,7 @@ func TestApplicationsReusePublishedAgentsAndTaskConversations(t *testing.T) {
 			if err = s.Cancel(ctx, "app", second.ID); err != nil {
 				t.Fatal(err)
 			}
+			req.AgentVersion = 2
 			req.Scope.ProjectID = "other-project"
 			third, _, err := submitExecutionFixture(t, s, "app", "other-project", req, time.Minute, changed)
 			if err != nil || third.SessionID == first.SessionID || len(third.Spec.History) != 0 {

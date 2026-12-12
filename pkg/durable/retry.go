@@ -57,9 +57,7 @@ func (s *Store) Defer(ctx context.Context, l Lease, state json.RawMessage, detai
 			payload["error"] = reason
 		}
 		payload["status"] = status
-		var stored table.Run
-		if err := table.TenantQuery(ctx, tx.Model(&stored)).Where("id = ?", run.ID).
-			Clauses(clause.Returning{}).Updates(map[string]any{
+		updates := map[string]any{
 			"state":                string(state),
 			"status":               status,
 			"attempt":              attempt,
@@ -71,7 +69,13 @@ func (s *Store) Defer(ctx context.Context, l Lease, state json.RawMessage, detai
 			"waiting_kind":         "",
 			"waiting_external_ref": "",
 			"updated_at":           gorm.Expr("clock_timestamp()"),
-		}).Error; err != nil {
+		}
+		if status.Terminal() {
+			updates["finished_at"] = gorm.Expr("clock_timestamp()")
+		}
+		var stored table.Run
+		if err := table.TenantQuery(ctx, tx.Model(&stored)).Where("id = ?", run.ID).
+			Clauses(clause.Returning{}).Updates(updates).Error; err != nil {
 			return err
 		}
 		if err := emit(ctx, tx, run.ID, event, payload); err != nil {
@@ -116,24 +120,28 @@ func (s *Store) Retry(ctx context.Context, l Lease, state json.RawMessage, reaso
 	if r.Attempt >= r.MaxAttempts {
 		status = Failed
 	}
+	updates := map[string]any{
+		"state":       string(state),
+		"status":      status,
+		"error":       reason,
+		"lease_until": nil,
+		"worker_id":   "",
+		"available_at": gorm.Expr(
+			"clock_timestamp()+?*interval '1 millisecond'",
+			delay.Milliseconds(),
+		),
+		"waiting_step":         "",
+		"waiting_kind":         "",
+		"waiting_external_ref": "",
+	}
+	if status.Terminal() {
+		updates["finished_at"] = gorm.Expr("clock_timestamp()")
+	}
 	var stored table.Run
 	err = table.TenantQuery(ctx, tx.Model(&stored)).
 		Where("id = ?", l.RunID).
 		Clauses(clause.Returning{}).
-		Updates(map[string]any{
-			"state":       string(state),
-			"status":      status,
-			"error":       reason,
-			"lease_until": nil,
-			"worker_id":   "",
-			"available_at": gorm.Expr(
-				"clock_timestamp()+?*interval '1 millisecond'",
-				delay.Milliseconds(),
-			),
-			"waiting_step":         "",
-			"waiting_kind":         "",
-			"waiting_external_ref": "",
-		}).
+		Updates(updates).
 		Error
 	if err != nil {
 		return err

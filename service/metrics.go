@@ -33,12 +33,14 @@ type Metrics struct {
 }
 
 type queueSnapshot struct {
+	buckets     []durable.RunBucketCount
 	stats       durable.QueueStats
 	lastSuccess float64
 }
 
 // queueCollector serves all gauges from one immutable sample per scrape.
 type queueCollector struct {
+	buckets     *prometheus.Desc
 	snapshot    atomic.Pointer[queueSnapshot]
 	depth       *prometheus.Desc
 	pending     *prometheus.Desc
@@ -48,6 +50,12 @@ type queueCollector struct {
 
 func newQueueCollector() *queueCollector {
 	c := &queueCollector{
+		buckets: prometheus.NewDesc(
+			"agentic_runs_by_bucket",
+			"Stored runs by state, routing bucket and execution mode.",
+			[]string{"status", "routing_bucket", "mode"},
+			nil,
+		),
 		depth: prometheus.NewDesc(
 			"agentic_queue_depth",
 			"Durable runs by queue state across the database.",
@@ -78,6 +86,7 @@ func newQueueCollector() *queueCollector {
 }
 
 func (c *queueCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.buckets
 	ch <- c.depth
 	ch <- c.pending
 	ch <- c.oldestAge
@@ -87,6 +96,9 @@ func (c *queueCollector) Describe(ch chan<- *prometheus.Desc) {
 func (c *queueCollector) Collect(ch chan<- prometheus.Metric) {
 	snapshot := c.snapshot.Load()
 	stats := snapshot.stats
+	for _, b := range snapshot.buckets {
+		ch <- prometheus.MustNewConstMetric(c.buckets, prometheus.GaugeValue, float64(b.Count), b.Status, b.RoutingBucket, b.Mode)
+	}
 	counts := [...]int64{
 		stats.Ready, stats.Delayed, stats.Running, stats.ExpiredLease,
 		stats.WaitingClarification, stats.NeedsReview, stats.WaitingExternal, stats.Blocked,
@@ -154,7 +166,14 @@ func (a *API) RefreshQueueMetrics(ctx context.Context) error {
 		a.metrics.scrapeErrors.Inc()
 		return err
 	}
-	a.metrics.queue.snapshot.Store(&queueSnapshot{stats: stats, lastSuccess: float64(time.Now().UnixNano()) / 1e9})
+	buckets, err := a.store.RunBucketCounts(ctx)
+	if err != nil {
+		a.metrics.scrapeErrors.Inc()
+		return err
+	}
+	a.metrics.queue.snapshot.Store(
+		&queueSnapshot{stats: stats, buckets: buckets, lastSuccess: float64(time.Now().UnixNano()) / 1e9},
+	)
 	return nil
 }
 

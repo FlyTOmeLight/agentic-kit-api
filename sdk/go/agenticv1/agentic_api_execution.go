@@ -36,3 +36,32 @@ type SubmitExecutionRequest struct {
 type LeaseCheck = execution.RunAuthorization
 
 type FilesystemBinding = execution.FilesystemBinding
+
+type GetPromptMetricsRequest struct {
+	ArtifactID string `form:"artifactID" json:"artifactID,omitempty"`
+	AgentID    string `form:"agentID" json:"agentID,omitempty"`
+	ProjectID  string `form:"projectID" json:"projectID,omitempty"`
+	Since      string `form:"since" json:"since,omitempty"`
+	Until      string `form:"until" json:"until,omitempty"`
+}
+
+type PromptMetricsResponse struct {
+	Items []PromptMetrics `json:"items"`
+}
+
+type PromptMetrics struct {
+	ArtifactID     string  `json:"artifactID"`
+	PromptVersion  string  `json:"promptVersion"`
+	AgentID        string  `json:"agentID"`
+	AgentVersion   string  `json:"agentVersion"`
+	RoutingBucket  string  `json:"routingBucket"`
+	RunCount       int64   `json:"runCount"`
+	CompletedCount int64   `json:"completedCount"`
+	FailedCount    int64   `json:"failedCount"`
+	CanceledCount  int64   `json:"canceledCount"`
+	SuccessRate    float64 `json:"successRate"`
+	P50DurationMs  float64 `json:"p50DurationMs"`
+	P95DurationMs  float64 `json:"p95DurationMs"`
+	TotalTokens    int64   `json:"totalTokens"`
+	TotalCostUSD   float64 `json:"totalCostUSD"`
+}

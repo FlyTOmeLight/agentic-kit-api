@@ -18,6 +18,7 @@ import (
 func (h *Controller) RegisterExecutionRoutes(router core.Router) {
 	group := router.Group("/internal/v1")
 	group.GET("/healthz", h.health)
+	group.GET("/metrics/prompts", h.promptMetrics)
 	group.POST("/executions", h.submitExecution)
 	group.GET("/executions/:id/lease", h.executionLease)
 	h.RegisterGoalRoutes(group)
@@ -137,4 +138,34 @@ func (h *Controller) executionLease(c *core.Context) {
 		return
 	}
 	c.JSON(200, verdict)
+}
+
+// promptMetrics 查询 Prompt 运行统计。
+// @Summary 按 Prompt、Agent 版本和路由桶汇总运行统计
+// @Tags Run
+// @Produce json
+// @Security BearerAuth
+// @Param artifactID query string false "Prompt 资产 ID"
+// @Param agentID query string false "Agent ID"
+// @Param projectID query string false "仅租户级身份可指定项目"
+// @Param since query string false "RFC3339 起点（含），默认七天前"
+// @Param until query string false "RFC3339 终点（不含），默认当前时间"
+// @Success 200 {object} agenticv1.PromptMetricsResponse "成功"
+// @Failure 400 {object} serrors.Error "参数无效"
+// @Failure 401 {object} serrors.Error "身份校验失败"
+// @Failure 403 {object} serrors.Error "权限不足"
+// @Failure 500 {object} serrors.Error "内部错误"
+// @Router /internal/v1/metrics/prompts [get]
+func (h *Controller) promptMetrics(c *core.Context) {
+	var req sdk.GetPromptMetricsRequest
+	if err := binder.Bind(c, &req).All().Error(); err != nil {
+		serrors.AbortWithError(c, err)
+		return
+	}
+	metrics, err := h.execution.GetPromptMetrics(c.Request.Context(), req)
+	if err != nil {
+		apperror.Respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, metrics)
 }

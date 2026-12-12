@@ -824,6 +824,86 @@
                 }
             }
         },
+        "/internal/v1/metrics/prompts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Run"
+                ],
+                "summary": "按 Prompt、Agent 版本和路由桶汇总运行统计",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Prompt 资产 ID",
+                        "name": "artifactID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Agent ID",
+                        "name": "agentID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "仅租户级身份可指定项目",
+                        "name": "projectID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "RFC3339 起点（含），默认七天前",
+                        "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "RFC3339 终点（不含），默认当前时间",
+                        "name": "until",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "成功",
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.PromptMetricsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "身份校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "权限不足",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/internal/v1/ops/blocked-runs": {
             "get": {
                 "security": [
@@ -1776,6 +1856,99 @@
                     },
                     "500": {
                         "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/agents/{id}/rollout": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "更新 Agent 灰度流量、晋升或回滚",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "JSON 请求",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.UpdateAgentRolloutRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "成功",
+                        "schema": {
+                            "$ref": "#/definitions/agenticv1.AgentRolloutResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "身份校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "权限不足",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "资源不存在",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "版本、任务状态、评测条件或幂等标识冲突",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "413": {
+                        "description": "请求体超过限制",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "依赖暂不可用",
                         "schema": {
                             "$ref": "#/definitions/errors.Error"
                         }
@@ -4097,6 +4270,12 @@
         "agent.Agent": {
             "type": "object",
             "properties": {
+                "canaryVersion": {
+                    "type": "integer"
+                },
+                "canaryWeight": {
+                    "type": "integer"
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -4106,6 +4285,9 @@
                 "id": {
                     "type": "string"
                 },
+                "latestVersion": {
+                    "type": "integer"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -4113,6 +4295,9 @@
                     "type": "integer"
                 },
                 "revision": {
+                    "type": "integer"
+                },
+                "rolloutRevision": {
                     "type": "integer"
                 },
                 "updatedAt": {
@@ -4393,6 +4578,12 @@
         "agenticv1.Agent": {
             "type": "object",
             "properties": {
+                "canaryVersion": {
+                    "type": "integer"
+                },
+                "canaryWeight": {
+                    "type": "integer"
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -4402,6 +4593,9 @@
                 "id": {
                     "type": "string"
                 },
+                "latestVersion": {
+                    "type": "integer"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -4409,6 +4603,9 @@
                     "type": "integer"
                 },
                 "revision": {
+                    "type": "integer"
+                },
+                "rolloutRevision": {
                     "type": "integer"
                 },
                 "updatedAt": {
@@ -4466,6 +4663,17 @@
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "agenticv1.AgentRolloutResponse": {
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "$ref": "#/definitions/agenticv1.Agent"
+                },
+                "migratedSessions": {
+                    "type": "integer"
                 }
             }
         },
@@ -4625,7 +4833,8 @@
                     "type": "string"
                 },
                 "agentVersion": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                 },
                 "attachments": {
                     "type": "array",
@@ -4878,6 +5087,79 @@
                 }
             }
         },
+        "agenticv1.PromptMetrics": {
+            "type": "object",
+            "properties": {
+                "agentID": {
+                    "type": "string"
+                },
+                "agentVersion": {
+                    "type": "string"
+                },
+                "artifactID": {
+                    "type": "string"
+                },
+                "canceledCount": {
+                    "type": "integer"
+                },
+                "completedCount": {
+                    "type": "integer"
+                },
+                "failedCount": {
+                    "type": "integer"
+                },
+                "p50DurationMs": {
+                    "type": "number"
+                },
+                "p95DurationMs": {
+                    "type": "number"
+                },
+                "promptVersion": {
+                    "type": "string"
+                },
+                "routingBucket": {
+                    "type": "string"
+                },
+                "runCount": {
+                    "type": "integer"
+                },
+                "successRate": {
+                    "type": "number"
+                },
+                "totalCostUSD": {
+                    "type": "number"
+                },
+                "totalTokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "agenticv1.PromptMetricsResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/agenticv1.PromptMetrics"
+                    }
+                }
+            }
+        },
+        "agenticv1.PromptSpec": {
+            "type": "object",
+            "properties": {
+                "artifactURI": {
+                    "type": "string"
+                },
+                "defaults": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "inline": {
+                    "type": "string"
+                }
+            }
+        },
         "agenticv1.PublishAgentRequest": {
             "type": "object",
             "properties": {
@@ -5107,7 +5389,13 @@
                 "parentSessionID": {
                     "type": "string"
                 },
+                "pinnedAgentVersion": {
+                    "type": "integer"
+                },
                 "restoreFromSandboxID": {
+                    "type": "string"
+                },
+                "routingBucket": {
                     "type": "string"
                 },
                 "title": {
@@ -5213,6 +5501,40 @@
                 "revision": {
                     "type": "integer",
                     "minimum": 1
+                }
+            }
+        },
+        "agenticv1.UpdateAgentRolloutRequest": {
+            "type": "object",
+            "properties": {
+                "canaryVersion": {
+                    "type": "integer"
+                },
+                "canaryWeight": {
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "createCanaryFromPublished": {
+                    "type": "boolean"
+                },
+                "expectedRolloutRevision": {
+                    "type": "integer"
+                },
+                "forceMigrateActiveSessions": {
+                    "type": "boolean"
+                },
+                "promoteCanary": {
+                    "type": "boolean"
+                },
+                "promptOverride": {
+                    "$ref": "#/definitions/agenticv1.PromptSpec"
+                },
+                "subAgentPromptOverrides": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/agenticv1.PromptSpec"
+                    }
                 }
             }
         },
@@ -5565,7 +5887,13 @@
                 "parentSessionID": {
                     "type": "string"
                 },
+                "pinnedAgentVersion": {
+                    "type": "integer"
+                },
                 "restoreFromSandboxID": {
+                    "type": "string"
+                },
+                "routingBucket": {
                     "type": "string"
                 },
                 "title": {

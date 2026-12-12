@@ -5,6 +5,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/table"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/access"
 )
@@ -16,6 +19,8 @@ func sessionFromRow(r table.Session) *Session {
 		forkedThrough = &seq
 	}
 	return &Session{
+		PinnedAgentVersion:   r.PinnedAgentVersion,
+		RoutingBucket:        primaryIfEmpty(r.RoutingBucket),
 		ID:                   r.ID,
 		AgentID:              r.AgentID,
 		Title:                r.Title,
@@ -33,18 +38,31 @@ func (s *Store) CreateSession(ctx context.Context, owner, agent, title string) (
 	if len(title) > 200 {
 		return nil, ErrInvalid
 	}
-	agentRow, err := table.GetAgent(s.db.WithContext(ctx), owner, agent)
+	var r table.Session
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		query := tx.Clauses(clause.Locking{Strength: "SHARE"})
+		if scope, ok := access.FromContext(ctx); ok {
+			query = query.Where("project_id = ?", scope.ProjectID)
+		}
+		agentRow, err := table.GetAgent(query, owner, agent)
+		if err != nil {
+			return recordError(err)
+		}
+		if agentRow.PublishedVersion == 0 {
+			return ErrConflict
+		}
+		r = table.Session{
+			ID:        NewID(),
+			OwnerID:   owner,
+			AgentID:   agent,
+			Title:     title,
+			TenantID:  agentRow.TenantID,
+			ProjectID: agentRow.ProjectID,
+		}
+		r.PinnedAgentVersion, r.RoutingBucket = agentRow.RouteSession(r.ID)
+		return tx.Create(&r).Error
+	})
 	if err != nil {
-		return nil, recordError(err)
-	}
-	if agentRow.PublishedVersion == 0 {
-		return nil, ErrConflict
-	}
-	r := table.Session{
-		ID: NewID(), OwnerID: owner, AgentID: agent, Title: title,
-		TenantID: agentRow.TenantID, ProjectID: agentRow.ProjectID,
-	}
-	if err = s.db.WithContext(ctx).Create(&r).Error; err != nil {
 		return nil, err
 	}
 	return sessionFromRow(r), nil
@@ -149,4 +167,11 @@ func (s *Store) SessionRuns(ctx context.Context, owner, session, after string, l
 		out[i] = *runFromRow(r)
 	}
 	return out, err
+}
+
+func primaryIfEmpty(bucket string) string {
+	if bucket == "" {
+		return "primary"
+	}
+	return bucket
 }

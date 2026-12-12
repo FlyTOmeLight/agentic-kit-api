@@ -31,7 +31,7 @@ Agent、Session、Run 通过消费方接口调用共享事务。Memory 的人工
 
 ## 共享持久化边界
 
-Run、Goal、MemoryEntry 和 MemoryOperation 的 GORM 模型、约束和索引定义在 `internal/table`，Sandbox 模型和索引定义在 `internal/sandboxcenter`。`internal/schema.Init` 在持有 advisory lock 的事务中对这些模型执行 AutoMigrate，`service.Build` 在接收请求前调用。公开的 `durable.Store.InitSchema` 供测试与联合验证使用。初始化面向空库或空 schema。旧库的租户归属回填、版本正文迁移和索引调整由部署方另行处理。
+Run、Goal、MemoryEntry 和 MemoryOperation 的 GORM 模型、约束和索引定义在 `internal/table`，Sandbox 模型和索引定义在 `internal/sandboxcenter`。`internal/schema.Init` 在持有 advisory lock 的事务中对这些模型执行 AutoMigrate，`service.Build` 在接收请求前调用。公开的 `durable.Store.InitSchema` 供测试与联合验证使用。初始化会将低于 published_version 的 agent.latest_version 补齐至当前主版本。历史会话的 pinned_agent_version 默认保留 0。强制回滚在路由事务内向 `agent_rollout_audit` 追加记录，按 Agent 和灰度修订号唯一。Run 的 `finished_at` 在进入终态时写入，历史空值按 `updated_at` 统计。旧库的租户归属回填、版本正文迁移和索引调整由部署方另行处理。
 
 Memory 的主题部分唯一索引为 `memory_entry_subject_identity`，约束完整 scope、agent、kind 和非空 subjectKey。空主题不参与唯一性检查。
 

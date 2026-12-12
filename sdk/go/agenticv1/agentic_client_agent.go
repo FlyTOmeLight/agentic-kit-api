@@ -74,3 +74,18 @@ func (c *agentClient) GetVersion(ctx context.Context, req *GetAgentVersionReques
 		http.StatusOK,
 	)
 }
+
+func (c *agentClient) UpdateAgentRollout(
+	ctx context.Context,
+	req *UpdateAgentRolloutRequest,
+) (*AgentRolloutResponse, error) {
+	return jsonResult[AgentRolloutResponse](
+		ctx,
+		c.transport,
+		http.MethodPut,
+		"/v1/agents/"+url.PathEscape(req.ID)+"/rollout",
+		req,
+		nil,
+		http.StatusOK,
+	)
+}

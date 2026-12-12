@@ -451,6 +451,7 @@ func cascadeCancelChildren(ctx context.Context, tx *gorm.DB, parent *table.Run) 
 			Where("id = ? AND status IN ?", child.ID, active).
 			Updates(map[string]any{
 				"status":               Canceled,
+				"finished_at":          gorm.Expr("clock_timestamp()"),
 				"epoch":                gorm.Expr("epoch + 1"),
 				"lease_until":          nil,
 				"worker_id":            "",

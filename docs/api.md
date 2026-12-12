@@ -8,6 +8,8 @@ Go 请求与响应类型统一定义在 [sdk](../sdk/go/agenticv1)，调用方�
 | --- | --- | --- |
 | POST /v1/agents | 创建 Agent 草稿，返回 201 | name、config |
 | GET /v1/agents | Agent 列表 | after、limit |
+| PUT /v1/agents/{id}/rollout | 调整灰度比例、晋升或回滚 | expectedRolloutRevision |
+| GET /internal/v1/metrics/prompts | 受信任应用按版本查询 Prompt 统计 | 无 |
 | GET /v1/agents/{id} | 读取草稿及 revision、publishedVersion | 无 |
 | PUT /v1/agents/{id} | 完整替换名称和草稿 | name、config、revision |
 | POST /v1/agents/{id}/publish | 发布当前 revision | revision |
@@ -68,7 +70,17 @@ API 不访问 MCP 服务，提交期工具预算预检只计入静态工具。Wo
 
 提交消息及应用执行时，对已知必需材料预检；超限返回HTTP 400、错误码`ContextBudgetExceeded`，不创建Run、消息或事件，也不占用本次幂等键。worker调用模型前再核算动态工具schema与当前工具链；超限以Failed结束Run，错误详情包含`context budget exceeded`。裁剪顺序及限制见[上下文设计](refactoring-design.md#66-上下文管线与-memory-基础版)。
 
-Agent 创建时 revision=1，编辑成功递增 revision。编辑或发布携带旧 revision 返回 409。同一 revision 重复发布返回同一个版本，版本 number 从 1 开始。仅已发布 Agent 可以创建会话。每次提交消息使用当时最新的发布版本，并把配置写入 Run 快照；恢复时不重新读取草稿或最新版本。Run 响应中的 agentID、configVersion 可用于定位版本。
+Agent 创建时 revision=1，编辑成功递增 revision。编辑或发布携带旧 revision 返回 409。主版本仍对应当前草稿时，重复发布返回同一个版本。新版本号从 1 开始，始终超过 latestVersion 与 publishedVersion。仅已发布 Agent 可以创建会话。新会话持久化 pinnedAgentVersion 与 routingBucket，后续聊天沿用，分叉也复制这两个字段。旧会话版本为 0 时沿用当前主版本。Run 响应中的 agentID、configVersion 可用于定位版本。
+
+**灰度发布**。用户在原租户、项目和 owner 下调用 `PUT /v1/agents/{id}/rollout`。例如首次发 10% 流量可提交
+
+```json
+{"expectedRolloutRevision":0,"createCanaryFromPublished":true,"canaryWeight":10,"promptOverride":{"inline":"新提示词"}}
+```
+
+返回 `{agent, migratedSessions}`。每次更新将 rolloutRevision 加一，过期修订号或尚未发布返回 409。创建候选使用已发布正文，可替换主 Prompt 或按名称传入 `subAgentPromptOverrides`，不修改草稿。也可传入已有 `canaryVersion`，即使权重为 0 也不能指定主版本。启用或晋升已有候选时会重新检查主版本和候选的 Prompt 引用。主版本或候选包含浮动 Prompt 别名时，服务将其解析为固定 URI，写入新的不可变版本，并原子切换本地指针。已固定到历史 Agent 版本的会话保留原配置。
+
+新会话按 FNV-1a 64 位哈希对 sessionID 取模 100，小于 canaryWeight 的进入 canary，其余进入 primary。权重范围为 0 到 100。只调权时沿用候选。传 `promoteCanary:true` 晋升候选并清空灰度指针和权重。权重归零默认保留候选与旧会话，停止新会话进入灰度。仅在已有候选且权重调为或保持 0 时可传 `forceMigrateActiveSessions:true`，不能同时创建、更换或晋升候选。只迁移固定在该候选且路由桶为 canary 的会话，primary 和 direct 会话不受影响。仍有未终态 Run 或未终态 Goal（Active、Paused、Blocked）的会话会跳过，结束后可用最新修订号再次补迁。每次成功的强制迁移都在同一事务中记录操作者、租户、项目、Agent、修订号、源版本、目标版本和迁移数量，包括零条迁移。
 
 已发布的 `AgentVersion.config` 来自 artifact-go 的不可变正文，本地只保存版本指针，响应形状不变。发布先完成远端写入，再复核本地 revision 并提交版本指针；远端成功而本地提交失败可能留下未引用版本，但不会占用公开版本号。远端依赖不可用时发布、版本读取和新任务提交返回 503；同一请求已接受后的幂等重放直接返回原 Run，不重新读取 artifact。
 
@@ -284,9 +296,9 @@ Completed Run 的原沙箱可为 command 验收继续续租。完成事务为满
 {"spec":{"agentID":"已发布 Agent ID","agentVersion":1,"scope":{"tenantID":"t","projectID":"p","actorID":"u","taskID":"task","roundID":"round"},"query":"本轮要求"},"timeoutSeconds":1800}
 ```
 
-Agent 定义先通过 `/v1/agents` 创建、编辑与发布。应用执行必须引用明确的发布版本，可在 `spec` 中传入与聊天入口规则一致的 `promptVariables` 和 `subAgentPromptVariables`。系统提示词、模型、工具和轮数由发布版本决定，提交时冻结执行快照。
+Agent 定义先通过 `/v1/agents` 创建、编辑与发布。应用执行可指定正整数版本（direct），也可用 0 或省略版本自动路由，可在 `spec` 中传入与聊天入口规则一致的 `promptVariables` 和 `subAgentPromptVariables`。系统提示词、模型、工具和轮数由发布版本决定，提交时冻结执行快照。
 
-同一 owner、tenant、project、task 复用同一个 Session；不同项目的同名 task 不共享历史。后续轮次允许选择同一 Agent 的其他已发布版本，但不能在同一任务中更换 Agent 身份。同一会话已有活动 Run 时返回 409。上下文策略与普通聊天一致。
+同一 owner、tenant、project、task 复用同一个 Session；不同项目的同名 task 不共享历史。后续轮次自动沿用会话固定版本，显式指定其他版本或更换 Agent 返回 409。幂等摘要使用调用方原始版本值，权重变化不影响同键重放。同一会话已有活动 Run 时返回 409。上下文策略与普通聊天一致。
 
 若应用希望在已分叉会话上续跑，可在 `ExecutionSpec` 中传入可选 `sessionID`。该会话须有 `parentSessionID` 并匹配 tenant、project、owner 和 `agentID`。跨项目返回 404，非分叉会话或 Agent 不匹配返回 409。本轮使用 Sandbox 且未显式指定恢复来源时，提交事务检查分支自身的环境。存在 `Preparing` 或 `Active` 时返回 409。分支已有带确认检查点的 `Released` 环境，或已有 `Idle` 环境且它延续了父检查点、持久工作区或 Goal 工作区时，设置 `filesystem.persistWorkspace=true`。无父检查点的临时 `Idle` 工作区可沿用本轮的热复用设置。首次接续父检查点时，校验 `/workspace` 路径及 `profileId`（省略默认 `coding`），再冻结父 `restoreFromSandboxId` 并开启 `persistWorkspace`。中心在申请环境时核对检查点和 profile revision。
 
@@ -399,3 +411,9 @@ AgentConfig 可设置 `toolsets:["filesystem"]`，并将平台结束工具设为
 Memory 默认仅查 `Pending`，包括待停用和无归档配置的回执。`status` 可显式设为 `Pending`、`Rejected` 或 `Pending,Rejected`。包含 `Rejected` 时必须提供 `tenantID`。可选 `opType` 取 `Create`、`Update`、`Restore` 或 `Retire`。
 
 响应为 `{"items":[...],"nextCursor":"..."}`。有后续结果时服务端返回 `nextCursor`，沿用当前筛选条件并将它传给下一页的 `cursor`。无后续结果时省略 `nextCursor`，空结果返回 `{"items":[]}`。参数无效返回 400。响应字段见 [OpenAPI](../doc/openapi/Agentic_swagger.yaml)。存量库上线顺序见 [巡检索引升级](ops-inspection-upgrade.md)。
+
+## Prompt 运行统计
+
+`GET /internal/v1/metrics/prompts` 仅对通过传播认证并具有已验证租户的应用开放。项目身份限定本项目，指定其他项目返回 403。租户级身份可通过 projectID 缩小范围。可选 artifactID、agentID 精确过滤。since、until 使用 RFC3339，按创建时间左闭右开，默认最近七天。
+
+返回 items 按 artifactID、promptVersion、agentID、agentVersion 和 routingBucket 分组，忽略没有 Prompt 资产的 Run。runCount、totalTokens、totalCostUSD 包含所有状态。successRate 为 completedCount 除以 completedCount、failedCount、canceledCount 三者之和。p50DurationMs 和 p95DurationMs 以 Run 首次进入 Completed、Failed 或 Canceled 的时间（`finished_at`）减创建时间计算，后续评测领取和续租不计入耗时。历史记录缺少完成时间时使用 `updated_at`，空样本返回 0。Prometheus 的 agentic_runs_by_bucket 只按 status、routing_bucket 和 mode 统计。

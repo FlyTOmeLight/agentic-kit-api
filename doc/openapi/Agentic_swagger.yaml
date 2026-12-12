@@ -2,17 +2,25 @@ basePath: /
 definitions:
   agent.Agent:
     properties:
+      canaryVersion:
+        type: integer
+      canaryWeight:
+        type: integer
       createdAt:
         type: string
       draft:
         $ref: '#/definitions/agent.AgentConfig'
       id:
         type: string
+      latestVersion:
+        type: integer
       name:
         type: string
       publishedVersion:
         type: integer
       revision:
+        type: integer
+      rolloutRevision:
         type: integer
       updatedAt:
         type: string
@@ -201,17 +209,25 @@ definitions:
     type: object
   agenticv1.Agent:
     properties:
+      canaryVersion:
+        type: integer
+      canaryWeight:
+        type: integer
       createdAt:
         type: string
       draft:
         $ref: '#/definitions/agent.AgentConfig'
       id:
         type: string
+      latestVersion:
+        type: integer
       name:
         type: string
       publishedVersion:
         type: integer
       revision:
+        type: integer
+      rolloutRevision:
         type: integer
       updatedAt:
         type: string
@@ -250,6 +266,13 @@ definitions:
         type: array
     required:
     - prompt
+    type: object
+  agenticv1.AgentRolloutResponse:
+    properties:
+      agent:
+        $ref: '#/definitions/agenticv1.Agent'
+      migratedSessions:
+        type: integer
     type: object
   agenticv1.AgentVersion:
     properties:
@@ -356,6 +379,7 @@ definitions:
       agentID:
         type: string
       agentVersion:
+        minimum: 0
         type: integer
       attachments:
         items:
@@ -529,6 +553,54 @@ definitions:
           $ref: '#/definitions/execution.SessionMessage'
         type: array
     type: object
+  agenticv1.PromptMetrics:
+    properties:
+      agentID:
+        type: string
+      agentVersion:
+        type: string
+      artifactID:
+        type: string
+      canceledCount:
+        type: integer
+      completedCount:
+        type: integer
+      failedCount:
+        type: integer
+      p50DurationMs:
+        type: number
+      p95DurationMs:
+        type: number
+      promptVersion:
+        type: string
+      routingBucket:
+        type: string
+      runCount:
+        type: integer
+      successRate:
+        type: number
+      totalCostUSD:
+        type: number
+      totalTokens:
+        type: integer
+    type: object
+  agenticv1.PromptMetricsResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/agenticv1.PromptMetrics'
+        type: array
+    type: object
+  agenticv1.PromptSpec:
+    properties:
+      artifactURI:
+        type: string
+      defaults:
+        additionalProperties: {}
+        type: object
+      inline:
+        type: string
+    type: object
   agenticv1.PublishAgentRequest:
     properties:
       revision:
@@ -683,7 +755,11 @@ definitions:
         type: integer
       parentSessionID:
         type: string
+      pinnedAgentVersion:
+        type: integer
       restoreFromSandboxID:
+        type: string
+      routingBucket:
         type: string
       title:
         type: string
@@ -756,6 +832,29 @@ definitions:
         type: integer
     required:
     - name
+    type: object
+  agenticv1.UpdateAgentRolloutRequest:
+    properties:
+      canaryVersion:
+        type: integer
+      canaryWeight:
+        maximum: 100
+        minimum: 0
+        type: integer
+      createCanaryFromPublished:
+        type: boolean
+      expectedRolloutRevision:
+        type: integer
+      forceMigrateActiveSessions:
+        type: boolean
+      promoteCanary:
+        type: boolean
+      promptOverride:
+        $ref: '#/definitions/agenticv1.PromptSpec'
+      subAgentPromptOverrides:
+        additionalProperties:
+          $ref: '#/definitions/agenticv1.PromptSpec'
+        type: object
     type: object
   agenticv1.UpdateMemoryRequest:
     properties:
@@ -993,7 +1092,11 @@ definitions:
         type: integer
       parentSessionID:
         type: string
+      pinnedAgentVersion:
+        type: integer
       restoreFromSandboxID:
+        type: string
+      routingBucket:
         type: string
       title:
         type: string
@@ -2243,6 +2346,57 @@ paths:
       summary: 查询内部执行入口健康状态
       tags:
       - Run
+  /internal/v1/metrics/prompts:
+    get:
+      parameters:
+      - description: Prompt 资产 ID
+        in: query
+        name: artifactID
+        type: string
+      - description: Agent ID
+        in: query
+        name: agentID
+        type: string
+      - description: 仅租户级身份可指定项目
+        in: query
+        name: projectID
+        type: string
+      - description: RFC3339 起点（含），默认七天前
+        in: query
+        name: since
+        type: string
+      - description: RFC3339 终点（不含），默认当前时间
+        in: query
+        name: until
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            $ref: '#/definitions/agenticv1.PromptMetricsResponse'
+        "400":
+          description: 参数无效
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "401":
+          description: 身份校验失败
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: 权限不足
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 按 Prompt、Agent 版本和路由桶汇总运行统计
+      tags:
+      - Run
   /internal/v1/ops/blocked-runs:
     get:
       parameters:
@@ -2872,6 +3026,66 @@ paths:
       security:
       - BearerAuth: []
       summary: 发布不可变 Agent 版本
+      tags:
+      - Agent
+  /v1/agents/{id}/rollout:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: JSON 请求
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/agenticv1.UpdateAgentRolloutRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            $ref: '#/definitions/agenticv1.AgentRolloutResponse'
+        "400":
+          description: 参数无效
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "401":
+          description: 身份校验失败
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: 权限不足
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "404":
+          description: 资源不存在
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "409":
+          description: 版本、任务状态、评测条件或幂等标识冲突
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "413":
+          description: 请求体超过限制
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "503":
+          description: 依赖暂不可用
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - BearerAuth: []
+      summary: 更新 Agent 灰度流量、晋升或回滚
       tags:
       - Agent
   /v1/agents/{id}/versions/{number}:

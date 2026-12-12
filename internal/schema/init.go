@@ -1,5 +1,4 @@
-// Package schema initializes the target table models on an empty schema. It
-// does not migrate, backfill or probe older structures.
+// Package schema initializes the target table models and backfills version counters.
 package schema
 
 import (
@@ -23,6 +22,7 @@ func Init(ctx context.Context, db *gorm.DB) error {
 		if err := tx.AutoMigrate(
 			&table.Agent{},
 			&table.AgentVersion{},
+			&table.AgentRolloutAudit{},
 			&table.Session{},
 			&table.Run{},
 			&table.Goal{},
@@ -39,6 +39,11 @@ func Init(ctx context.Context, db *gorm.DB) error {
 			&table.MemoryOperation{},
 			&table.MemoryProposal{},
 		); err != nil {
+			return err
+		}
+		if err := tx.Exec(
+			"UPDATE agent SET latest_version = published_version WHERE latest_version < published_version",
+		).Error; err != nil {
 			return err
 		}
 		for _, index := range []string{

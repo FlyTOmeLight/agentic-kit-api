@@ -53,7 +53,7 @@ flowchart LR
 | 模块 | 当前实现范围与约束 |
 | --- | --- |
 | **Agent** | 创建和编辑草稿、`revision` 乐观锁冲突检测、写入 `artifact-go` 发布不可变版本；配置校验要求 `maxTurns` 为 1～100，支持 `model.stream`、`model.inputModalities`、通用 HTTP 工具、标准 Streamable HTTP `mcpServers`、按需挂载的 `skills`（`artifact-go` `agent-skill` 版本与文件清单冻结）、双模式 `subAgents`/`selfDelegate` 及 `returnDirectly`/`endRun`（拒绝专有协议），并校验 `apiKeyEnv`/`tokenEnv` 格式与平台保留名 |
-| **Session / Message** | 多轮会话、会话行锁下的单调 `seq` 消息、同会话单活动 Run 限制、按 `(owner, tenant, project, taskID)` 复用的应用会话、单事务会话分叉（`POST /v1/sessions/{id}/fork`，含压缩水位推导与 LayerFS 检查点联动）、幂等提交与历史分页 |
+| **Session / Message** | 多轮会话、会话行锁下的单调 `seq` 消息、同会话单活动 Run 限制、按会话固定的 Agent 灰度版本、按 `(owner, tenant, project, taskID)` 复用的应用会话、单事务会话分叉（`POST /v1/sessions/{id}/fork`，含压缩水位推导与 LayerFS 检查点联动）、幂等提交与历史分页 |
 | **Run / Execution / Goal** | 提交、查询、取消（级联取消子 Run）、`WaitingClarification` / `NeedsReview` / `Blocked` 人工恢复、外部 HMAC 回调、Goal 预算/Stall/Steer/验收闭环、脱敏 `RunTrace` 与 SSE 回放 |
 | **Durable / Outbox** | API 与 Worker 共用的执行事务、数据库时钟租约与 `epoch` 隔离、步骤意图与重放、状态/消息/事件同事务提交、单 Run 保序 Outbox 投递 |
 | **Context（`context-v4`）** | 配置 `model.contextWindow` 时必配正数且小于窗口的 `model.maxTokens`，输入预算取两者之差，按 `cjk-weighted-v1`（CJK 字符权重 2、其余权重 1，总权重除以 3 向上取整）并扣减 256 token 协议预留；未配窗口时默认 128 KiB 输入字节上限。单条工具结果默认最多向模型展示 16 KiB（配窗口时再上限为输入预算的一半，最低 128 B）。裁剪顺序：移除低优先级 Memory -> 折叠历史工具链 -> 移除最旧完整历史组 -> 预览较旧当前结果与大参数 -> 先成功再失败压为带 `read_step_result` 句柄的可恢复存根 -> 可选当前轮淘汰并固定原始提问。完整消息留存 PostgreSQL，冻结快照存 `text` 列并校验 SHA-256，仅在 `BoundaryComplete` 推进会话摘要水位 |
@@ -154,7 +154,7 @@ GOWORK=off go run ./cmd/server -config conf/server/config.toml
 ```
 
 * **配置加载规则**：依次按 `-config` 参数、`CONFIG_FILE`、`SERVER_CONFIG_PATH` 选择路径，未指定时回退 `conf/server/config.toml`。配置支持 TOML 中的 `${env:NAME:default}` 占位符映射，普通常量不会被同名环境变量覆盖。`Tenant.Timeout` 与 `AgentArtifact.Timeout` 单位均为毫秒。
-* **数据库表初始化**：`service.Build` 在接收请求前自动调用 `durable.Store.InitSchema`（在 advisory lock 下初始化 16 张目标表，支持空库或空 schema 重复执行）。它不迁移旧无 tenant 数据、不回填正文，也不删除已有旧索引（如历史 `memory_operation_owner_key`）；旧库升级由部署方处理。组合部署调用 `service.New` 时由调用方负责初始化。本仓库不提供 `eval`、`migrate` 命令或 Helm 迁移任务。
+* **数据库表初始化**：`service.Build` 在接收请求前自动调用 `durable.Store.InitSchema`（在 advisory lock 下初始化 16 张目标表，支持空库或空 schema 重复执行）。它为已有 Agent 补齐 latest_version 计数器，不迁移旧无 tenant 数据、不回填正文，也不删除已有旧索引（如历史 `memory_operation_owner_key`）；旧库升级由部署方处理。组合部署调用 `service.New` 时由调用方负责初始化。本仓库不提供 `eval`、`migrate` 命令或 Helm 迁移任务。
 * **离线韧性**：发布 Agent、读取版本正文和接受新任务依赖 `artifact-go`；已接受任务的执行与恢复只读取持久化快照。Redis 离线时 API 仍可启动，事件通过数据库正常回放。
 
 #### 3. 启动配套 `agentic-kit-worker`

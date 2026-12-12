@@ -36,6 +36,7 @@ func cancelRun(ctx context.Context, tx *gorm.DB, owner, id string) (bool, error)
 		Where("id = ?", id).
 		Updates(map[string]any{
 			"status":               Canceled,
+			"finished_at":          gorm.Expr("clock_timestamp()"),
 			"epoch":                gorm.Expr("epoch + 1"),
 			"lease_until":          nil,
 			"worker_id":            "",

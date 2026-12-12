@@ -186,3 +186,9 @@ result, err := client.Sandboxes.BrowserAction(ctx, &agenticv1.BrowserActionReque
 `ExecutionSpec.Attachments`，并保留原始顺序重试同一个幂等键。会话消息中的
 `Attachments` 为已冻结的输入引用，`Artifacts` 为工具生成的文件记录。
 详见 [附件与文件索引契约](../../../docs/api.md#附件与文件索引)。
+
+## 灰度与 Prompt 统计
+
+用 `client.Agents.UpdateAgentRollout` 传入 Agent ID、当前 ExpectedRolloutRevision 和 0 到 100 的 CanaryWeight。首次可设 CreateCanaryFromPublished 并提供 PromptOverride，后续使用响应中 Agent.RolloutRevision 调权。晋升设 PromoteCanary，回滚设权重为 0。已有候选归零时可设置 ForceMigrateActiveSessions，将没有活动 Run 或 Active Goal 的 canary 会话迁回主版本。其余会话与分叉保留 PinnedAgentVersion 和 RoutingBucket。应用提交将 AgentVersion 设为 0 即可自动路由，指定不同于会话固定版本的正数会返回 409。
+
+受信任应用调用 `client.Executions.GetPromptMetrics(ctx, &sdk.GetPromptMetricsRequest{ArtifactID: id})` 获取分组统计。Since 和 Until 接受 RFC3339 字符串，默认最近七天。项目及租户限制见[接口契约](../../../docs/api.md#prompt-运行统计)。

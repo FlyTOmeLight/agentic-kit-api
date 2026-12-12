@@ -57,6 +57,9 @@ func (s *Store) CommitBoundary(ctx context.Context, l Lease, b Boundary) error {
 		"waiting_kind":         b.Kind.Interaction(),
 		"waiting_external_ref": b.ExternalRef,
 	}
+	if status.Terminal() {
+		updates["finished_at"] = gorm.Expr("clock_timestamp()")
+	}
 	if status != Running {
 		updates["lease_until"] = nil
 		updates["worker_id"] = ""

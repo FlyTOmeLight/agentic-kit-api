@@ -41,3 +41,20 @@ queue AS (
 SELECT queue.*, outbox.* FROM queue CROSS JOIN outbox`).Scan(&stats).Error
 	return stats, err
 }
+
+// RunBucketCount has a bounded label space even for unexpected historical data.
+type RunBucketCount struct {
+	Status, RoutingBucket, Mode string
+	Count                       int64
+}
+
+func (s *Store) RunBucketCounts(ctx context.Context) ([]RunBucketCount, error) {
+	var counts []RunBucketCount
+	err := s.db.WithContext(ctx).Raw(`
+ SELECT status,routing_bucket,CASE WHEN spec->'scope' IS NULL THEN 'chat' ELSE 'application' END AS mode,
+ count(*) AS count FROM durable_run
+ WHERE routing_bucket IN ('primary','canary','direct') AND status IN
+ ('Queued','Running','WaitingClarification','NeedsReview','WaitingExternal','Blocked','Completed','Failed','Canceled')
+ GROUP BY 1,2,3`).Scan(&counts).Error
+	return counts, err
+}

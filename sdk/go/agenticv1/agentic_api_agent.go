@@ -45,3 +45,20 @@ type PublishAgentRequest struct {
 
 	Revision int64 `json:"revision" binding:"min=1"`
 }
+
+type UpdateAgentRolloutRequest struct {
+	ID                         string                 `json:"-" uri:"id" binding:"required,max=128"`
+	ExpectedRolloutRevision    int64                  `json:"expectedRolloutRevision"`
+	CanaryWeight               int                    `json:"canaryWeight" binding:"min=0,max=100"`
+	CanaryVersion              *int64                 `json:"canaryVersion,omitempty"`
+	CreateCanaryFromPublished  bool                   `json:"createCanaryFromPublished,omitempty"`
+	PromptOverride             *PromptSpec            `json:"promptOverride,omitempty"`
+	SubAgentPromptOverrides    map[string]*PromptSpec `json:"subAgentPromptOverrides,omitempty"`
+	PromoteCanary              bool                   `json:"promoteCanary,omitempty"`
+	ForceMigrateActiveSessions bool                   `json:"forceMigrateActiveSessions,omitempty"`
+}
+
+type AgentRolloutResponse struct {
+	Agent            Agent `json:"agent"`
+	MigratedSessions int64 `json:"migratedSessions"`
+}

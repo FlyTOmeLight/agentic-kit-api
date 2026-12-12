@@ -58,7 +58,7 @@ func InsertVersion(db *gorm.DB, version *AgentVersion) error {
 // caller must hold the agent row lock.
 func AdvancePublished(db *gorm.DB, row *Agent, revision, number int64) error {
 	return db.Model(row).
-		Updates(map[string]any{"published_revision": revision, "published_version": number}).
+		Updates(map[string]any{"published_revision": revision, "published_version": number, "latest_version": number}).
 		Error
 }
 

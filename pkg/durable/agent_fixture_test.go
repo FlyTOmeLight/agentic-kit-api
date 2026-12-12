@@ -189,6 +189,9 @@ func sessionPublishedFixture(t *testing.T, s *Store, sessionID string) (string, 
 	if err := s.DB().Where("id = ?", sessionID).Take(&session).Error; err != nil {
 		return "", 0
 	}
+	if session.PinnedAgentVersion > 0 {
+		return session.AgentID, session.PinnedAgentVersion
+	}
 	var agentRow table.Agent
 	if err := s.DB().Where("id = ?", session.AgentID).Take(&agentRow).Error; err != nil {
 		return session.AgentID, 0

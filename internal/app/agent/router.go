@@ -17,5 +17,6 @@ func (h *Controller) RegisterRoutes(v1 *core.RouterGroup) {
 	agents.GET("/:id/versions/:number", h.getVersion)
 	agents.POST("", h.createAgent)
 	agents.PUT("/:id", h.updateAgent)
+	agents.PUT("/:id/rollout", h.updateAgentRollout)
 	agents.POST("/:id/publish", h.publishAgent)
 }

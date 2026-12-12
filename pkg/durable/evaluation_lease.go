@@ -75,7 +75,9 @@ func (s *Store) ClaimEvaluation(ctx context.Context, worker string, lease time.D
 			"evaluation_lease_until": gorm.Expr(
 				"LEAST("+evaluationDeadlineSQL+", clock_timestamp() + ? * interval '1 millisecond')",
 				lease.Milliseconds()),
-			"updated_at": gorm.Expr("clock_timestamp()"),
+			// Preserve the legacy duration before overwriting updated_at.
+			"finished_at": gorm.Expr("COALESCE(finished_at, updated_at)"),
+			"updated_at":  gorm.Expr("clock_timestamp()"),
 		}).Error
 	if err != nil {
 		return nil, err
@@ -110,7 +112,9 @@ func (s *Store) RenewEvaluation(ctx context.Context, claim *Run, lease time.Dura
 			"evaluation_lease_until": gorm.Expr(
 				"LEAST("+evaluationDeadlineSQL+", clock_timestamp() + ? * interval '1 millisecond')",
 				lease.Milliseconds()),
-			"updated_at": gorm.Expr("clock_timestamp()"),
+			// Preserve the legacy duration before overwriting updated_at.
+			"finished_at": gorm.Expr("COALESCE(finished_at, updated_at)"),
+			"updated_at":  gorm.Expr("clock_timestamp()"),
 		})
 	if tag.Error != nil {
 		return tag.Error

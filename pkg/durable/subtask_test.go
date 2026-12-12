@@ -335,3 +335,24 @@ func TestBrowserChildDispatchFollowsFeatureGate(t *testing.T) {
 		t.Fatalf("enabled dispatch: %+v (%v)", child, err)
 	}
 }
+
+func TestCanaryChildBucket(t *testing.T) {
+	s := testStore(t)
+	parent := createRun(t, s)
+	if err := s.DB().
+		Model(&table.Run{}).
+		Where("id = ?", parent.ID).
+		Update("routing_bucket", "canary").
+		Error; err != nil {
+		t.Fatal(err)
+	}
+	claimed := claim(t, s, "worker")
+	intent := StepIntent{ID: "spawn", Input: "question", Policy: Idempotent}
+	if _, err := s.BeginStep(t.Context(), claimed.Lease(), intent); err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.SpawnChildRun(t.Context(), claimed.Lease(), intent.ID, intent.Input, time.Hour)
+	if err != nil || child.RoutingBucket != "canary" {
+		t.Fatalf("child: %+v %v", child, err)
+	}
+}

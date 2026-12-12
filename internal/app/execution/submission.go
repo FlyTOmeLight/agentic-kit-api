@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -91,14 +92,32 @@ func (s *Service) SubmitChat(
 	memorySelection memory.Selection,
 	filter memory.RecallFilter,
 ) (*execpkg.Run, bool, error) {
-	ctx, cmd, prepare, replay, err := s.prepareChat(
-		ctx, identity, owner, session, key, query, attachments, promptVariables, subAgentPromptVariables,
-		ttl, maxAttempts, memorySelection, filter,
-	)
-	if err != nil || replay != nil {
-		return replay, false, err
+	var changed *durable.RouteChangedError
+	for attempt := 0; ; attempt++ {
+		preparedCtx, cmd, prepare, replay, err := s.prepareChat(
+			ctx,
+			identity,
+			owner,
+			session,
+			key,
+			query,
+			attachments,
+			promptVariables,
+			subAgentPromptVariables,
+			ttl,
+			maxAttempts,
+			memorySelection,
+			filter,
+			changed,
+		)
+		if err != nil || replay != nil {
+			return replay, false, err
+		}
+		run, created, err := s.store.Accept(preparedCtx, cmd, prepare)
+		if attempt >= 1 || !errors.As(err, &changed) {
+			return run, created, err
+		}
 	}
-	return s.store.Accept(ctx, cmd, prepare)
 }
 
 func (s *Service) prepareChat(
@@ -112,6 +131,7 @@ func (s *Service) prepareChat(
 	maxAttempts int,
 	memorySelection memory.Selection,
 	filter memory.RecallFilter,
+	changed *durable.RouteChangedError,
 ) (context.Context, execpkg.SubmitCommand, durable.PrepareSubmission, *execpkg.Run, error) {
 	if err := validateRecallFilter(memorySelection, filter); err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
@@ -167,7 +187,17 @@ func (s *Service) prepareChat(
 	if agentRow.PublishedVersion == 0 {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, agent.ErrConflict
 	}
-	config, err := s.publishedConfig(ctx, identity, agentRow.ID, agentRow.PublishedVersion)
+	version, bucket := conversation.PinnedAgentVersion, conversation.RoutingBucket
+	if changed != nil {
+		version, bucket = changed.Version, changed.Bucket
+	}
+	if version <= 0 {
+		version = agentRow.PublishedVersion
+	}
+	if bucket == "" {
+		bucket = "primary"
+	}
+	config, err := s.publishedConfig(ctx, identity, agentRow.ID, version)
 	if err != nil {
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
@@ -178,18 +208,22 @@ func (s *Service) prepareChat(
 		return ctx, execpkg.SubmitCommand{}, nil, nil, err
 	}
 	cmd := execpkg.SubmitCommand{
-		ExecutionSpec: execpkg.ExecutionSpec{DirectArtifactAttachments: s.attachments.ArtifactDirectEnabled},
-		Owner:         owner,
-		RequestKey:    key,
-		RequestHash:   hash,
-		TTL:           ttl,
-		MaxAttempts:   maxAttempts,
-		Kind:          execpkg.SubmitChat,
-		Attachments:   attachments,
-		SessionID:     session,
-		Query:         query,
-		Memory:        normalizeMemorySelection(memorySelection),
-		MemoryFilter:  filter,
+		ExecutionSpec: execpkg.ExecutionSpec{
+			DirectArtifactAttachments: s.attachments.ArtifactDirectEnabled,
+		},
+		Owner:                owner,
+		RequestKey:           key,
+		RequestHash:          hash,
+		TTL:                  ttl,
+		MaxAttempts:          maxAttempts,
+		Kind:                 execpkg.SubmitChat,
+		ExpectedAgentVersion: version,
+		RoutingBucket:        bucket,
+		Attachments:          attachments,
+		SessionID:            session,
+		Query:                query,
+		Memory:               normalizeMemorySelection(memorySelection),
+		MemoryFilter:         filter,
 	}
 	aliases := make(map[string]*client.ResolvedPrompt)
 	ctx, cmd.SystemInstruction, cmd.PromptManifest, err = s.resolvePrompt(
@@ -237,7 +271,7 @@ func (s *Service) prepareChat(
 	return ctx, cmd, durable.PrepareChatSubmission(
 		config,
 		agentRow.ID,
-		agentRow.PublishedVersion,
+		version,
 		s.recaller,
 	), nil, nil
 }
@@ -271,6 +305,9 @@ func (s *Service) SubmitApplication(
 	if err := execpkg.ValidateSubmittedAttachments(spec.Attachments); err != nil {
 		return nil, false, err
 	}
+	if spec.AgentVersion < 0 || spec.Scope == nil {
+		return nil, false, agent.ErrInvalid
+	}
 	// The server-owned gate does not participate in the caller's request hash.
 	spec.DirectArtifactAttachments = false
 	hash := applicationRequestHash(spec, ttl, memorySelection, filter)
@@ -285,18 +322,81 @@ func (s *Service) SubmitApplication(
 	if replayErr != nil || replay != nil {
 		return replay, false, replayErr
 	}
+	db := s.store.DB().WithContext(ctx)
+	agentRow, err := table.GetAgent(db, owner, spec.AgentID)
+	if err != nil {
+		return nil, false, recordError(err)
+	}
+	sessionID := durable.ApplicationSessionID(owner, spec)
+	session, err := table.GetSession(db, owner, sessionID)
+	version, bucket := spec.AgentVersion, "direct"
+	if err == nil {
+		if session.TenantID != spec.Scope.TenantID || session.ProjectID != spec.Scope.ProjectID {
+			return nil, false, durable.ErrNotFound
+		}
+		if session.AgentID != spec.AgentID ||
+			(strings.TrimSpace(spec.SessionID) != "" && session.ParentSessionID == "") {
+			return nil, false, durable.ErrConflict
+		}
+		if version > 0 && session.PinnedAgentVersion > 0 && session.PinnedAgentVersion != version {
+			return nil, false, durable.ErrConflict
+		}
+		if version == 0 {
+			version, bucket = session.PinnedAgentVersion, session.RoutingBucket
+			if version <= 0 {
+				version = agentRow.PublishedVersion
+			}
+			if bucket == "" {
+				bucket = "primary"
+			}
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) || strings.TrimSpace(spec.SessionID) != "" {
+		return nil, false, recordError(err)
+	} else if version == 0 {
+		version, bucket = agentRow.RouteSession(sessionID)
+	}
+	if version <= 0 {
+		return nil, false, durable.ErrConflict
+	}
 	attachments, err := s.resolveAttachments(ctx, identity, spec.Attachments)
 	if err != nil {
 		return nil, false, err
 	}
 	spec.Attachments = attachments
 	spec.DirectArtifactAttachments = s.attachments.ArtifactDirectEnabled
-	db := s.store.DB().WithContext(ctx)
-	agentRow, err := table.GetAgent(db, owner, spec.AgentID)
-	if err != nil {
-		return nil, false, recordError(err)
+	for attempt := 0; ; attempt++ {
+		run, created, err := s.acceptApplication(ctx, identity, agentRow, execpkg.SubmitCommand{
+			Owner:                owner,
+			RequestKey:           key,
+			RequestHash:          hash,
+			TTL:                  ttl,
+			MaxAttempts:          5,
+			Kind:                 execpkg.SubmitApplication,
+			ExecutionSpec:        spec,
+			Attachments:          attachments,
+			GoalID:               spec.GoalID,
+			Query:                spec.Query,
+			Memory:               normalizeMemorySelection(memorySelection),
+			MemoryFilter:         filter,
+			ExpectedAgentVersion: version,
+			RoutingBucket:        bucket,
+		})
+		var changed *durable.RouteChangedError
+		if attempt >= 2 || !errors.As(err, &changed) {
+			return run, created, err
+		}
+		version, bucket = changed.Version, changed.Bucket
 	}
-	config, err := s.publishedConfig(ctx, identity, spec.AgentID, spec.AgentVersion)
+}
+
+func (s *Service) acceptApplication(
+	ctx context.Context,
+	identity client.Identity,
+	agentRow table.Agent,
+	cmd execpkg.SubmitCommand,
+) (*execpkg.Run, bool, error) {
+	spec, owner := cmd.ExecutionSpec, cmd.Owner
+	config, err := s.publishedConfig(ctx, identity, spec.AgentID, cmd.ExpectedAgentVersion)
 	if err != nil {
 		return nil, false, err
 	}
@@ -305,20 +405,6 @@ func (s *Service) SubmitApplication(
 	}
 	if err := validateSubAgentPromptVariables(config.SubAgents, spec.SubAgentPromptVariables); err != nil {
 		return nil, false, err
-	}
-	cmd := execpkg.SubmitCommand{
-		Owner:         owner,
-		RequestKey:    key,
-		RequestHash:   hash,
-		TTL:           ttl,
-		MaxAttempts:   5,
-		Kind:          execpkg.SubmitApplication,
-		ExecutionSpec: spec,
-		Attachments:   attachments,
-		GoalID:        spec.GoalID,
-		Query:         spec.Query,
-		Memory:        normalizeMemorySelection(memorySelection),
-		MemoryFilter:  filter,
 	}
 	aliases := make(map[string]*client.ResolvedPrompt)
 	ctx, cmd.SystemInstruction, cmd.PromptManifest, err = s.resolvePrompt(
@@ -366,7 +452,7 @@ func (s *Service) SubmitApplication(
 	return s.store.Accept(
 		ctx,
 		cmd,
-		durable.PrepareApplicationSubmission(config, agentRow.ID, spec.AgentVersion, s.recaller),
+		durable.PrepareApplicationSubmission(config, agentRow.ID, cmd.ExpectedAgentVersion, s.recaller),
 	)
 }
 

@@ -72,17 +72,18 @@ type Run struct {
 	WaitingKind             execution.InteractionKind `gorm:"type:text;not null;default:'';check:durable_run_waiting_kind_check,waiting_kind IN ('','Clarification','Review')"`
 	WaitingExternalRef      string                    `gorm:"type:text;not null;default:''"`
 
-	GoalID           string    `gorm:"type:text;not null;default:'';index:durable_run_goal,priority:1,where:goal_id <> ''"`
-	ParentRunID      string    `gorm:"type:text;not null;default:'';index:durable_run_parent,priority:1,where:parent_run_id <> ''"`
-	ParentStepID     string    `gorm:"type:text;not null;default:''"`
-	PendingSteer     string    `gorm:"type:text;not null;default:''"`
-	CompactedSummary string    `gorm:"type:text;not null;default:''"`
-	FirstKeptSeq     int64     `gorm:"type:bigint;not null;default:0"`
-	StallMark        string    `gorm:"type:text;not null;default:''"`
-	TokensUsed       int64     `gorm:"type:bigint;not null;default:0"`
-	CostUSD          float64   `gorm:"type:double precision;not null;default:0"`
-	CreatedAt        time.Time `gorm:"type:timestamptz;not null;default:clock_timestamp();autoCreateTime:false;index:durable_run_queue,priority:2"`
-	UpdatedAt        time.Time `gorm:"type:timestamptz;not null;default:clock_timestamp();autoUpdateTime:false"`
+	GoalID           string     `gorm:"type:text;not null;default:'';index:durable_run_goal,priority:1,where:goal_id <> ''"`
+	ParentRunID      string     `gorm:"type:text;not null;default:'';index:durable_run_parent,priority:1,where:parent_run_id <> ''"`
+	ParentStepID     string     `gorm:"type:text;not null;default:''"`
+	PendingSteer     string     `gorm:"type:text;not null;default:''"`
+	CompactedSummary string     `gorm:"type:text;not null;default:''"`
+	FirstKeptSeq     int64      `gorm:"type:bigint;not null;default:0"`
+	StallMark        string     `gorm:"type:text;not null;default:''"`
+	TokensUsed       int64      `gorm:"type:bigint;not null;default:0"`
+	CostUSD          float64    `gorm:"type:double precision;not null;default:0"`
+	CreatedAt        time.Time  `gorm:"type:timestamptz;not null;default:clock_timestamp();autoCreateTime:false;index:durable_run_queue,priority:2"`
+	FinishedAt       *time.Time `gorm:"type:timestamptz"`
+	UpdatedAt        time.Time  `gorm:"type:timestamptz;not null;default:clock_timestamp();autoUpdateTime:false"`
 }
 
 func (Run) TableName() string { return "durable_run" }
