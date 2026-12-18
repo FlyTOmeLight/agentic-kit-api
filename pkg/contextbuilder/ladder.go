@@ -24,6 +24,7 @@ func applyLadder(
 	in BuildInput,
 	total *measurement,
 	overTarget func(measurement) bool,
+	replace func(*Message, string) bool,
 ) (previewed, stubbed int) {
 	if !overTarget(*total) {
 		return 0, 0
@@ -63,8 +64,7 @@ func applyLadder(
 			continue
 		}
 		preview := previewToolResult(original[result.message].Content, previewLimit)
-		if len(preview) < len(message.Content) {
-			replaceToolContent(message, preview, in.Counter, total)
+		if replace(message, preview) {
 			previewed++
 		}
 		if args := truncateToolArguments(result.call.Arguments); args != result.call.Arguments {
@@ -85,10 +85,9 @@ func applyLadder(
 				continue
 			}
 			stub := toolResultStub(original[result.message], result.call.Name)
-			if len(stub) >= len(message.Content) {
+			if !replace(message, stub) {
 				continue
 			}
-			replaceToolContent(message, stub, in.Counter, total)
 			stubbed++
 			if !overTarget(*total) {
 				return previewed, stubbed

@@ -77,7 +77,7 @@ func DecodeSnapshot(envelope Envelope) (Snapshot, error) {
 }
 
 func validateSnapshot(snapshot Snapshot) error {
-	if snapshot.Policy.Version != PolicyVersionV4 {
+	if snapshot.Policy.Version != PolicyVersionV4 && snapshot.Policy.Version != PolicyVersionV5 {
 		return ErrUnsupportedPolicy
 	}
 	if snapshot.Policy.KeepFullToolResults < 0 || snapshot.Policy.KeepRecentToolResults < 0 {

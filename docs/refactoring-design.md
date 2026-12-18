@@ -253,7 +253,7 @@ func Build(in BuildInput) (BuildResult, error)
 // BuildResult: Messages、Usage、OmittedSources、CollapsedSources；消息含role和tool call关联。
 ```
 
-当前实现范围：`pkg/contextbuilder`提供`Build`、`ValidateGroup`、`EncodeSnapshot`和`DecodeSnapshot`；`pkg/durable/prepare.go`按Run聚合完整历史组，把系统指令、工具定义、历史组、策略与预算编码进`ContextSnapshot`，并与Run、User消息和事件同事务提交。`Spec.History`保持旧的User/Final扁平视图，工具链保存在快照中。接受前已做预算预检；配套worker每次调用模型前使用构建器，按实际工具schema计数。新Run冻结`context-v4`，构建器和快照编码、解码统一使用该策略版本。Memory默认Off，显式Recall通过注入的`RecallTx`在接受事务内查询本地生效投影并冻结。
+当前实现范围：`pkg/contextbuilder`提供`Build`、`ValidateGroup`、`EncodeSnapshot`和`DecodeSnapshot`；`pkg/durable/prepare.go`按Run聚合完整历史组，把系统指令、工具定义、历史组、策略与预算编码进`ContextSnapshot`，并与Run、User消息和事件同事务提交。`Spec.History`保持旧的User/Final扁平视图，工具链保存在快照中。接受前已做预算预检；配套worker每次调用模型前使用构建器，按实际工具schema计数。新根 Run 默认冻结 `context-v4`，配置可选 `context-v5`。解码和构建按冻结策略处理，v5 的消息顺序、工具产物回填和预算降级见[恢复设计](design.md#会话摘要与上下文恢复)。Memory默认Off，显式Recall通过注入的`RecallTx`在接受事务内查询本地生效投影并冻结。
 
 执行核心在durable/context.go中保存带格式/策略版本及digest的ContextSnapshot信封，payload由上下文模块编码与解释；durable不导入Memory或builder实现。Run与快照同事务提交，回放读取原记录。Memory、context_builder、execution之间不双向导入；类型转换集中在准备编排和worker adapter，后续更换检索或构建策略不重写租约、步骤和状态协议。
 

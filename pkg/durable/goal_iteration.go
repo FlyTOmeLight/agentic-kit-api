@@ -171,7 +171,15 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := freezeContextMaterials(spec, history, baseSummary, memory.SelectionOff, nil, files)
+	snapshot, err := freezeContextMaterials(
+		spec,
+		history,
+		baseSummary,
+		memory.SelectionOff,
+		nil,
+		files,
+		s.inheritedPolicy(previous.ContextSnapshot),
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -51,21 +51,22 @@ type SubmitCommand struct {
 
 // SubmissionFacts are passed to prepare after session locks succeed.
 type SubmissionFacts struct {
-	SystemInstruction string
-	PromptManifest    *PromptManifest
-	Attachments       []Attachment
-	PricingSnapshot   *PricingSnapshot
-	Skills            []SkillSnapshot
-	SubAgents         []SubAgentSnapshot
-	Owner             string
-	SessionID         string
-	SessionAgentID    string
-	GoalID            string
-	Kind              SubmitKind
-	Query             string
-	ExecutionSpec     ExecutionSpec
-	Memory            memory.Selection
-	MemoryFilter      memory.RecallFilter
+	ContextPolicyVersion string
+	SystemInstruction    string
+	PromptManifest       *PromptManifest
+	Attachments          []Attachment
+	PricingSnapshot      *PricingSnapshot
+	Skills               []SkillSnapshot
+	SubAgents            []SubAgentSnapshot
+	Owner                string
+	SessionID            string
+	SessionAgentID       string
+	GoalID               string
+	Kind                 SubmitKind
+	Query                string
+	ExecutionSpec        ExecutionSpec
+	Memory               memory.Selection
+	MemoryFilter         memory.RecallFilter
 }
 
 type ChildSpawnRequest struct {

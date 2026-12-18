@@ -60,7 +60,7 @@ config 包括 prompt、model、tools、mcpServers、skills、toolsets、maxTurns
 
 白名单和策略映射中的原始工具名须匹配 `^[a-zA-Z0-9_-]{1,64}$`，拼接后的完整工具名最多 64 字符。工具重放策略来自本地配置，远端 `ToolAnnotations` 不参与决策。`Idempotent` 只用于自身天然幂等、可安全重复调用的工具。`model.apiKeyEnv` 与静态工具 `tokenEnv` 适用相同的环境变量名格式与平台保留名限制。
 
-`skills` 是可选的按需加载技能包引用列表，最多 16 项（不含技能市场，版本与文件由 `artifact-go` 管理）。每项包含 `name`（唯一，匹配 `^[a-z0-9][a-z0-9_-]{0,63}$`）、`artifactURI`（指向 `artifact-go` 中 `type == "agent-skill"` 的 ready 版本或别名）、可选 `description`（最多 1024 字节，省略时取版本 `payload.description` 或回退 `name`）和可选 `shared`（`false` 访问个人归属资源，`true` 访问租户/项目共享资源）。提交新任务时，API 先校验身份与项目 `read` 权限，再并发解析并冻结不可变 `versionURI` 与文件清单（单包最多 64 个干净相对路径文件，须含 `SKILL.md` 且不超过 128 KiB；父与专职子 Agent 合计最多 32 个技能包），仅将目录摘要注入 `context-v4` 的 `skills` 固定块（超出 8 KiB 时在末尾标注 `(+N more skills omitted)`），不将文件内容存入 PostgreSQL。运行期 Worker 通过内置只读工具 `load_skill(name, path?)` 回调受控内部路由 `POST /internal/v1/worker/runs/{id}/skills/read`（需配置 `[Worker].AllowedServices`），API 核验活动租约后仅从冻结清单中换取 60 秒只读存储凭证拉取 UTF-8 文本（单次上限 128 KiB）。API 进程内维护有界不可变文件缓存（最多 64 项，按租户/项目/资源用户/`fileID` 严格隔离，命中前仍校验活动租约但不再重复请求 `artifact-go` 鉴权；若远端撤销或删除版本，缓存淘汰或进程重启后生效）。Skill 受限于 `artifact-go` 精确租户/项目作用域，跨项目引用会返回 404/403。Mode A 专职子 Agent 冻结自身 `skills`，Mode B 动态子任务继承父 Run 已冻结的 `skills`。
+`skills` 是可选的按需加载技能包引用列表，最多 16 项（不含技能市场，版本与文件由 `artifact-go` 管理）。每项包含 `name`（唯一，匹配 `^[a-z0-9][a-z0-9_-]{0,63}$`）、`artifactURI`（指向 `artifact-go` 中 `type == "agent-skill"` 的 ready 版本或别名）、可选 `description`（最多 1024 字节，省略时取版本 `payload.description` 或回退 `name`）和可选 `shared`（`false` 访问个人归属资源，`true` 访问租户/项目共享资源）。提交新任务时，API 先校验身份与项目 `read` 权限，再并发解析并冻结不可变 `versionURI` 与文件清单（单包最多 64 个干净相对路径文件，须含 `SKILL.md` 且不超过 128 KiB；父与专职子 Agent 合计最多 32 个技能包），仅将目录摘要注入上下文的 `skills` 固定块（超出 8 KiB 时在末尾标注 `(+N more skills omitted)`），不将文件内容存入 PostgreSQL。运行期 Worker 通过内置只读工具 `load_skill(name, path?)` 回调受控内部路由 `POST /internal/v1/worker/runs/{id}/skills/read`（需配置 `[Worker].AllowedServices`），API 核验活动租约后仅从冻结清单中换取 60 秒只读存储凭证拉取 UTF-8 文本（单次上限 128 KiB）。API 进程内维护有界不可变文件缓存（最多 64 项，按租户/项目/资源用户/`fileID` 严格隔离，命中前仍校验活动租约但不再重复请求 `artifact-go` 鉴权；若远端撤销或删除版本，缓存淘汰或进程重启后生效）。Skill 受限于 `artifact-go` 精确租户/项目作用域，跨项目引用会返回 404/403。Mode A 专职子 Agent 冻结自身 `skills`，Mode B 动态子任务继承父 Run 已冻结的 `skills`。
 
 API 不访问 MCP 服务，提交期工具预算预检只计入静态工具。Worker 接入后在执行期发现 MCP 工具，将其纳入参数校验和 `durable_step` 保护，并按实际工具定义核算上下文预算。静态工具上限按启用的内置工具精确预留：`read_step_result`（1 槽）+ 启用委派时 `delegate_subagent`（1 槽）+ 启用 `skills` 时 `load_skill`（1 槽），因此静态上限为 127 / 126 / 125，静态工具与运行时装配的工具合计最多 128 个。升级说明：此前按旧上限已发布且恰好包含 128 个静态工具的历史 Agent 版本，其新 Run 会在 Worker 装配期因计入 `read_step_result` 后超出 128 上限而失败，需精简并重新发布。
 
@@ -106,6 +106,8 @@ artifact 出站请求统一使用 API 自身的 `Tenant.ServiceAPIKey` 作为 Be
 
 `context-v4` 在有历史摘要或交互固定块时提示模型按最近的用户消息理解任务意图，并继续遵循系统和策略约束。只有 `files` 或 `skills` 目录时，渲染保持原格式。
 
+`context-v5` 将 `skills` 固定在历史之前，记忆与文件索引在历史之后独立展示。任务意图以已固定的原始提问、最新真实提问和用户纠偏为准，摘要和 `[Turn context]` 中的参考材料不能覆盖系统或策略约束。策略由服务端冻结，客户端请求字段保持不变。
+
 Worker 可凭活动租约使用共享持久层的 `ListSessionHistory` 和 `ReadStepResult`。目录以当前 Run 首条消息为界，按 `seq` 倒序读取其之前的同会话消息。没有当前 Run 消息时，读取会话现有的可见前缀。来源 Run 必须属于同租户、项目和 owner，Fork 继承的消息也按此规则读取。
 
 - `ListSessionHistory` 的 `beforeSeq=0` 从首页开始，正数游标不含该条，负数无效。页大小默认 20，最多 30，整个 JSON 响应最多 16 KiB。工具结果各占一项，含来源 `runID`、原始 `stepID`、可解析的工具名和产物路径。对话项最多保留 2000 个 Unicode 字符及附件名称和类型。还有可输出项时，`nextBeforeSeq` 指向本页最后一项。
@@ -132,7 +134,8 @@ Worker 可凭活动租约使用共享持久层的 `ListSessionHistory` 和 `Read
 - 上下文构建器只在当前首问保留模型支持的直传引用。公网 `https://` 图片和视频沿用单个 50 MiB 的提交上限，声明大小可省略。公网 `https://` PDF 需要声明 `document` 模态并使用 `application/pdf`，声明大小可省略，已知大小最多 20 MiB。Artifact 直传需要 Run 启用 `directArtifactAttachments`，文件须是冻结的图片、视频或 PDF，且已知大小在 1 字节到 20 MiB 之间。其余引用和历史附件使用 `[Attachments]` 元数据。
 - 直传引用的 URI 长度计入输入字节，图片、视频和 PDF 分别额外计 1024、2048 和 4096 token。API 冻结的是提交时的公网 HTTPS URI 或固定版本的 `artifact://` URI。Worker 访问取得的短期 URL 与原始字节只存在于访问响应中。
 - 用户消息保存 `attachments`。工具写入或编辑文件时可随工具结果提交 `artifacts`，每项有 `path`、`action`（`written` 或 `edited`），可选 `name`、`mediaType`、`sizeBytes` 和 `provider`（`AIO` 或 `Sandbox`）。工具步骤、结果消息和 checkpoint 在同一事务提交。
-- 上下文的 `files` 固定块合并当前轮和本会话已完成 Run 的文件记录，以来源和 URI 去重，新记录优先。索引不受会话历史压缩游标影响，最多展示 50 条和 4 KiB（按完整行截断），并受本轮上下文预算约束且不会挤掉首问。`[attachment]` 表示附件引用。`[workspace/accessible]` 表示当前 Run 使用同一 AIO 工作区或已确认的沙箱恢复链。`[workspace/historical]` 表示可查到路径记录，但当前工作区未确认可读。索引本身不授予读取权限。子 Run 默认不继承父会话附件与文件索引，需要交接的文件由父 Agent 在子任务描述中显式传递。
+- 上下文的 `files` 固定块合并当前轮和本会话已完成 Run 的文件记录，以来源和 URI 去重，新记录优先。本会话已完成 Run 的索引不受会话历史压缩游标影响，最多展示 50 条和 4 KiB，并受本轮上下文预算约束且不会挤掉首问。`[attachment]` 表示附件引用。`[workspace/accessible]` 表示当前 Run 使用同一 AIO 工作区或已确认的沙箱恢复链。`[workspace/historical]` 表示可查到路径记录，但当前工作区未确认可读。索引本身不授予读取权限。子 Run 默认不继承父会话附件与文件索引，需要交接的文件由父 Agent 在子任务描述中显式传递。
+- `context-v5` 将本轮未压实的工具产物逐行注记在对应工具结果末尾。工具结果被预算预览、存根化或整轮移除时，相关文件回填到 `[Turn context]` 的 `files` 索引。
 
 任务状态为 Queued、Running、WaitingClarification、NeedsReview、WaitingExternal、Blocked、Completed、Failed、Canceled。等待状态时，GET /v1/runs/{id} 与 Run 列表项从 `durable_run` 显式列返回 `waitingStep` 与 `waitingKind`（`Clarification` 或 `Review`），不再从 worker 私有 checkpoint JSON 解析。`POST /v1/runs/{id}/answer` 在 `WaitingClarification` 且 `waitingKind=Clarification` 时提交澄清；`POST /v1/runs/{id}/resolve` 在 `NeedsReview` 且 `waitingKind=Review` 时提交人工确认的工具结果。两处请求体仍为 `stepID` 与 `result`，`stepID` 必须等于当前 `waitingStep`；`result` 是提供给模型的用户回答或已确认工具结果。相关 SSE 事件 payload 在保留 `waitingStep` 的同时新增 `waitingKind`。
 

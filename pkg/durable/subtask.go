@@ -106,7 +106,9 @@ func (s *Store) spawnChild(
 		if !s.browserEnabled && spec.UsesBrowser() {
 			return fmt.Errorf("%w: browser toolset is disabled", ErrInvalid)
 		}
-		snapshot, err := freezeContextMaterials(spec, nil, "", memory.SelectionOff, nil, nil)
+		snapshot, err := freezeContextMaterials(
+			spec, nil, "", memory.SelectionOff, nil, nil, s.inheritedPolicy(parent.ContextSnapshot),
+		)
 		if err != nil {
 			return err
 		}

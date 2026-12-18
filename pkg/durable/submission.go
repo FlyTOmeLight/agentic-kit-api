@@ -57,13 +57,14 @@ func (tx *Tx) Submit(
 ) (result execution.Submission, err error) {
 	ctx, span := startSubmitSpan(ctx)
 	defer func() { endSubmitSpan(span, result.Run, err) }()
-	return tx.submit(ctx, cmd, prepare)
+	return tx.submit(ctx, cmd, prepare, "")
 }
 
 func (tx *Tx) submit(
 	ctx context.Context,
 	cmd execution.SubmitCommand,
 	prepare PrepareSubmission,
+	policyVersion string,
 ) (execution.Submission, error) {
 	if err := validateSubmitCommand(cmd); err != nil {
 		return execution.Submission{}, err
@@ -147,22 +148,27 @@ func (tx *Tx) submit(
 		if err = ensureNoActiveRun(table.TenantQuery(ctx, tx.db), cmd.Owner, sessionID); err != nil {
 			return err
 		}
+		version, err := resolveContextPolicy(policyVersion)
+		if err != nil {
+			return err
+		}
 		prepared, err := prepare(ctx, tx.db, execution.SubmissionFacts{
-			SystemInstruction: cmd.SystemInstruction,
-			PromptManifest:    execution.ClonePromptManifest(cmd.PromptManifest),
-			PricingSnapshot:   cmd.PricingSnapshot,
-			Skills:            cmd.Skills,
-			SubAgents:         cmd.SubAgents,
-			Owner:             cmd.Owner,
-			SessionID:         sessionID,
-			SessionAgentID:    sessionAgentID,
-			GoalID:            cmd.GoalID,
-			Kind:              cmd.Kind,
-			Query:             cmd.Query,
-			ExecutionSpec:     cmd.ExecutionSpec,
-			Attachments:       cmd.Attachments,
-			Memory:            cmd.Memory,
-			MemoryFilter:      cmd.MemoryFilter,
+			ContextPolicyVersion: version,
+			SystemInstruction:    cmd.SystemInstruction,
+			PromptManifest:       execution.ClonePromptManifest(cmd.PromptManifest),
+			PricingSnapshot:      cmd.PricingSnapshot,
+			Skills:               cmd.Skills,
+			SubAgents:            cmd.SubAgents,
+			Owner:                cmd.Owner,
+			SessionID:            sessionID,
+			SessionAgentID:       sessionAgentID,
+			GoalID:               cmd.GoalID,
+			Kind:                 cmd.Kind,
+			Query:                cmd.Query,
+			ExecutionSpec:        cmd.ExecutionSpec,
+			Attachments:          cmd.Attachments,
+			Memory:               cmd.Memory,
+			MemoryFilter:         cmd.MemoryFilter,
 		})
 		if err != nil {
 			return err
@@ -377,7 +383,7 @@ func (s *Store) accept(
 	defer func() { endSubmitSpan(span, result.Run, err) }()
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var submitErr error
-		result, submitErr = BindTransaction(tx).submit(ctx, cmd, prepare)
+		result, submitErr = BindTransaction(tx).submit(ctx, cmd, prepare, s.contextPolicyVersion)
 		return submitErr
 	})
 	if err != nil {

@@ -78,7 +78,7 @@ func PrepareChatSubmission(
 		spec.PricingSnapshot = facts.PricingSnapshot
 		spec.Skills = execution.CloneSkills(facts.Skills)
 		spec.SubAgents = execution.CloneSubAgents(facts.SubAgents)
-		if err := precheckSubAgentSkillBudgets(spec.SubAgents); err != nil {
+		if err := precheckSubAgentSkillBudgets(spec.SubAgents, facts.ContextPolicyVersion); err != nil {
 			return execution.PreparedSubmission{}, err
 		}
 		history, baseSummary, err := loadConversationHistory(tx, facts.Owner, facts.SessionID)
@@ -171,7 +171,7 @@ func PrepareApplicationSubmission(
 		} else if spec.Filesystem != nil {
 			return execution.PreparedSubmission{}, ErrInvalid
 		}
-		if err := precheckSubAgentSkillBudgets(spec.SubAgents); err != nil {
+		if err := precheckSubAgentSkillBudgets(spec.SubAgents, facts.ContextPolicyVersion); err != nil {
 			return execution.PreparedSubmission{}, err
 		}
 		history, baseSummary, err := loadConversationHistory(tx, facts.Owner, facts.SessionID)
@@ -446,7 +446,7 @@ func freezeContextWithoutRecall(
 	history []contextbuilder.MessageGroup,
 	selection memory.Selection,
 ) (execution.ContextSnapshot, error) {
-	return freezeContextMaterials(spec, history, "", selection, nil, nil)
+	return freezeContextMaterials(spec, history, "", selection, nil, nil, "")
 }
 
 func freezeContext(
@@ -469,7 +469,15 @@ func freezeContext(
 	if err != nil {
 		return execution.ContextSnapshot{}, err
 	}
-	return freezeContextMaterials(spec, history, baseSummary, facts.Memory, materials, files)
+	return freezeContextMaterials(
+		spec,
+		history,
+		baseSummary,
+		facts.Memory,
+		materials,
+		files,
+		facts.ContextPolicyVersion,
+	)
 }
 
 // recallMaterials reads the active projection for a Recall submission inside
@@ -571,6 +579,17 @@ func memoryPriority(kind memory.Kind) int {
 	}
 }
 
+func resolveContextPolicy(version string) (string, error) {
+	switch version {
+	case "", contextbuilder.PolicyVersionV4:
+		return contextbuilder.PolicyVersionV4, nil
+	case contextbuilder.PolicyVersionV5:
+		return version, nil
+	default:
+		return "", ErrInvalid
+	}
+}
+
 func freezeContextMaterials(
 	spec execution.Spec,
 	history []contextbuilder.MessageGroup,
@@ -578,7 +597,12 @@ func freezeContextMaterials(
 	selection memory.Selection,
 	materials []contextbuilder.ContextBlock,
 	files []contextbuilder.FileIndexEntry,
+	policyVersion string,
 ) (execution.ContextSnapshot, error) {
+	version, err := resolveContextPolicy(policyVersion)
+	if err != nil {
+		return execution.ContextSnapshot{}, err
+	}
 	budget := contextbuilder.Budget{MaxInputBytes: 128 * 1024, MaxToolResultBytes: 16 * 1024}
 	if spec.Model.ContextWindow > 0 {
 		if spec.Model.MaxTokens == nil {
@@ -610,7 +634,7 @@ func freezeContextMaterials(
 			DirectArtifactAttachments: spec.DirectArtifactAttachments,
 		},
 		Policy: contextbuilder.Policy{
-			Version:               contextbuilder.PolicyVersionV4,
+			Version:               version,
 			KeepFullToolResults:   contextbuilder.DefaultKeepFullToolResults,
 			KeepRecentToolResults: contextbuilder.DefaultKeepRecentToolResults,
 		},
@@ -669,7 +693,7 @@ func contextSkills(skills []execution.SkillSnapshot) []contextbuilder.SkillSumma
 	return out
 }
 
-func precheckSubAgentSkillBudgets(subAgents []execution.SubAgentSnapshot) error {
+func precheckSubAgentSkillBudgets(subAgents []execution.SubAgentSnapshot, policyVersion string) error {
 	for _, sub := range subAgents {
 		if len(sub.Skills) == 0 {
 			continue
@@ -686,7 +710,15 @@ func precheckSubAgentSkillBudgets(subAgents []execution.SubAgentSnapshot) error 
 			Toolsets:      sub.Toolsets,
 			MaxTurns:      sub.MaxTurns,
 		}
-		if _, err := freezeContextMaterials(probe, nil, "", memory.SelectionOff, nil, nil); err != nil {
+		if _, err := freezeContextMaterials(
+			probe,
+			nil,
+			"",
+			memory.SelectionOff,
+			nil,
+			nil,
+			policyVersion,
+		); err != nil {
 			return err
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	frameworkdb "github.com/FlyTOmeLight/server-go/db"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/config"
+	"github.com/FlyTOmeLight/agentic-kit-api/pkg/contextbuilder"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/durable"
 	sdk "github.com/FlyTOmeLight/agentic-kit-api/sdk/go/agenticv1"
 )
@@ -63,6 +64,7 @@ func TestAPIFrameworkLifecycle(t *testing.T) {
 	t.Setenv("LISTEN_ADDR", "127.0.0.1:0")
 	t.Setenv("GIN_MODE", "test")
 	t.Setenv("SERVER_CONFIG_PATH", "../conf/server/config.toml")
+	t.Setenv("CONTEXT_POLICY_VERSION", contextbuilder.PolicyVersionV5)
 	// Disabled tracing must allow existing exporter and sampler settings in the environment.
 	t.Setenv("TELEMETRY_ENABLED", "false")
 	t.Setenv("TELEMETRY_SAMPLE_RATIO", "1.0")
@@ -215,6 +217,13 @@ ready:
 
 	if err != nil || !created {
 		t.Fatalf("submit: created=%t err=%v", created, err)
+	}
+	stored, err := store.Get(ctx, "owner", run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.ContextSnapshot.PolicyVersion != contextbuilder.PolicyVersionV5 {
+		t.Fatalf("configured context policy was not frozen: %q", stored.ContextSnapshot.PolicyVersion)
 	}
 	if _, err := sdkClient.Runs.Get(ctx, &sdk.GetRunRequest{ID: run.ID}); err != nil {
 		t.Fatal(err)
