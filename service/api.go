@@ -113,11 +113,6 @@ func New(
 	if len(cfg.Ops.AllowedServices) == 0 {
 		authentication.Ops = nil
 	}
-	policyVersion, err := cfg.ResolveContextPolicyVersion()
-	if err != nil {
-		return nil, err
-	}
-	store.WithContextPolicyVersion(policyVersion)
 	a := &API{
 		log: log, store: store, redis: cache,
 		metrics: DefaultMetrics(), metricsEnabled: cfg.HTTPServer.MetricsEnable,

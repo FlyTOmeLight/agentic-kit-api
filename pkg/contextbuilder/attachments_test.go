@@ -64,7 +64,7 @@ func TestBuildAttachmentProjectionAndUsage(t *testing.T) {
 					{Role: RoleUser, Content: "describe", Attachments: attachments},
 				},
 				Policy: Policy{
-					Version: PolicyVersionV4,
+					Version: PolicyVersionV5,
 				},
 				Counter:          counter,
 				DirectModalities: tc.modalities,
@@ -159,7 +159,7 @@ func TestBuildNativePDFAndFrozenArtifact(t *testing.T) {
 		CurrentTurn: []Message{
 			{Role: RoleUser, Content: "Read the PDFs", Attachments: []Attachment{pdf, public}},
 		},
-		Policy:           Policy{Version: PolicyVersionV4},
+		Policy:           Policy{Version: PolicyVersionV5},
 		Counter:          counter,
 		DirectModalities: []string{"document"},
 	}
@@ -247,7 +247,7 @@ func TestRenderFileIndexBoundsAndNewestWins(t *testing.T) {
 	}
 }
 
-func TestRoundReductionKeepsOneFilesPinAndRecountsMedia(t *testing.T) {
+func TestRoundReductionKeepsTurnFileIndexAndRecountsMedia(t *testing.T) {
 	query := "inspect the attachment"
 	files := []FileIndexEntry{{URI: "/output", Source: "workspace", Action: "written", Accessible: true}}
 	image := Attachment{Kind: "image", URI: "https://media.test/reference", Name: "reference"}
@@ -258,14 +258,16 @@ func TestRoundReductionKeepsOneFilesPinAndRecountsMedia(t *testing.T) {
 			{Role: RoleAssistant, Content: strings.Repeat("old decision ", 100)},
 			{Role: RoleAssistant, Content: "latest"},
 		},
-		Policy: Policy{Version: PolicyVersionV4}, AllowDropCurrentRounds: true,
+		Policy: Policy{Version: PolicyVersionV5}, AllowDropCurrentRounds: true,
 	}
 	original := mustBuild(t, in)
-	in.Budget.MaxInputBytes = 390 + int64(len(contextIntentNote))
+	in.Budget.MaxInputBytes = 512 + int64(len(contextIntentNote))
 	got := mustBuild(t, in)
-	if got.DroppedRounds != 2 || len(got.Messages) != 2 ||
-		strings.Count(got.Messages[0].Content, `label="files"`) != 1 ||
-		!strings.Contains(got.Messages[0].Content, image.URI) ||
+	if got.DroppedRounds != 2 || len(got.Messages) != 3 ||
+		strings.Contains(got.Messages[0].Content, `label="files"`) ||
+		!strings.HasPrefix(got.Messages[1].Content, "[Turn context]") ||
+		strings.Count(got.Messages[1].Content, `label="files"`) != 1 ||
+		!strings.Contains(got.Messages[1].Content, image.URI) ||
 		!strings.Contains(got.Messages[0].Content, `label="query"`) ||
 		!strings.Contains(
 			got.Messages[0].Content,
@@ -299,12 +301,12 @@ func TestRoundReductionKeepsOneFilesPinAndRecountsMedia(t *testing.T) {
 	}
 	// Budget fits [pinned(query), round2, latest] without files, so only 2 rounds (user + round1)
 	// should drop; bigIndex must be trimmed instead of forcing round2 to be dropped too.
-	pinnedQuery := renderContext("", []PinnedBlock{{Label: "query", Content: query}})
+	pinnedQuery := renderPreamble("", []PinnedBlock{{Label: "query", Content: query}})
 	coreBudget := measureMessages(nil, []Message{pinnedQuery, turn[2], turn[3]}).bytes
 	gotCore := mustBuild(t, BuildInput{
 		FileIndex:              bigIndex,
 		CurrentTurn:            turn,
-		Policy:                 Policy{Version: PolicyVersionV4},
+		Policy:                 Policy{Version: PolicyVersionV5},
 		Budget:                 Budget{MaxInputBytes: coreBudget + 10},
 		AllowDropCurrentRounds: true,
 	})
@@ -319,12 +321,12 @@ func TestRoundReductionKeepsOneFilesPinAndRecountsMedia(t *testing.T) {
 	}
 }
 
-func TestDecodeSnapshotBeforeAttachments(t *testing.T) {
+func TestDecodeSnapshotWithoutAttachments(t *testing.T) {
 	payload := json.RawMessage(
-		`{"memoryMode":"Off","materials":{"systemInstruction":"system","history":[{"source":{"kind":"History","id":"old"},"messages":[{"role":"user","content":"question"}]}]},"policy":{"version":"context-v4"},"budget":{}}`,
+		`{"memoryMode":"Off","materials":{"systemInstruction":"system","history":[{"source":{"kind":"History","id":"old"},"messages":[{"role":"user","content":"question"}]}]},"policy":{"version":"context-v5"},"budget":{}}`,
 	)
 	previous, err := DecodeSnapshot(Envelope{
-		Format: SnapshotFormatV1, PolicyVersion: PolicyVersionV4, Digest: digest(payload), Payload: payload,
+		Format: SnapshotFormatV1, PolicyVersion: PolicyVersionV5, Digest: digest(payload), Payload: payload,
 	})
 	if err != nil || previous.Materials.FileIndex != nil ||
 		previous.Materials.History[0].Messages[0].Attachments != nil {

@@ -54,7 +54,7 @@ func TestRenderSkillDirectoryAndBudgetPrecheck(t *testing.T) {
 			},
 		},
 		CurrentTurn: []Message{{Role: RoleUser, Content: "check this"}},
-		Policy:      Policy{Version: PolicyVersionV4},
+		Policy:      Policy{Version: PolicyVersionV5},
 		Budget:      Budget{MaxInputBytes: 4096},
 		Counter:     counter,
 	})
@@ -73,7 +73,7 @@ func TestRenderSkillDirectoryAndBudgetPrecheck(t *testing.T) {
 			},
 		},
 		CurrentTurn: []Message{{Role: RoleUser, Content: "check this"}},
-		Policy:      Policy{Version: PolicyVersionV4},
+		Policy:      Policy{Version: PolicyVersionV5},
 		Budget:      Budget{MaxInputBytes: 256},
 		Counter:     counter,
 	})

@@ -2,7 +2,7 @@
 
 状态：部分实施，2026-11-17 按当前工作树更新。本地人工 Memory、召回冻结和上下文构建已有实现，本次新增可选 artifact 归档与后台 Pending 恢复；完整访问模型、目录重组及下文其余目标尚未全部落地。范围和决策见第14节，第10节仍为目标文件地图；当前行为以代码、[HTTP契约](api.md)、[恢复设计](design.md)和[布局约束](layout.md)为准。
 
-当前进度：`pkg/contextbuilder` 已实现完整消息组、预算预检、工具结果预览、历史裁剪和 `context-v4` 工具结果压缩/整轮淘汰；模型窗口与输出预留随 Run 冻结，配套 worker 每轮调用模型前执行 `Build`。本地 OwnerPrivate 人工创建、读取、纠正、停用、显式 Restore、版本历史查询和 `RecallTx` 已有，显式 Recall 在接受事务内冻结完整材料。artifact 归档使用 artifact-go `v0.5.0`、server-go `v0.13.0`，通过持久回执连接远端发布与本地 CAS 生效；配置归档时 API 后台会继续未完成的 Create/Update/Restore。本地真实 artifact HTTP 服务与 PostgreSQL 已完成认证、隔离和代理故障恢复联调；外部部署验收和自动提炼尚未完成，详见 [Memory设计](memory-design.md)。
+当前进度：`pkg/contextbuilder` 已实现完整消息组、预算预检、工具结果预览、历史裁剪和 `context-v5` 工具结果压缩/整轮淘汰；模型窗口与输出预留随 Run 冻结，配套 worker 每轮调用模型前执行 `Build`。本地 OwnerPrivate 人工创建、读取、纠正、停用、显式 Restore、版本历史查询和 `RecallTx` 已有，显式 Recall 在接受事务内冻结完整材料。artifact 归档使用 artifact-go `v0.5.0`、server-go `v0.13.0`，通过持久回执连接远端发布与本地 CAS 生效；配置归档时 API 后台会继续未完成的 Create/Update/Restore。本地真实 artifact HTTP 服务与 PostgreSQL 已完成认证、隔离和代理故障恢复联调；外部部署验收和自动提炼尚未完成，详见 [Memory设计](memory-design.md)。
 
 原始设计基线：2026-10-14 的工作树，Go 1.27.1、server-go v0.9.0。下文保留当时的目标结构与问题分析；当前依赖及实现状态以上述进度和代码为准，不把本地框架 main 的接口当作发布版能力。
 
@@ -253,7 +253,7 @@ func Build(in BuildInput) (BuildResult, error)
 // BuildResult: Messages、Usage、OmittedSources、CollapsedSources；消息含role和tool call关联。
 ```
 
-当前实现范围：`pkg/contextbuilder`提供`Build`、`ValidateGroup`、`EncodeSnapshot`和`DecodeSnapshot`；`pkg/durable/prepare.go`按Run聚合完整历史组，把系统指令、工具定义、历史组、策略与预算编码进`ContextSnapshot`，并与Run、User消息和事件同事务提交。`Spec.History`保持旧的User/Final扁平视图，工具链保存在快照中。接受前已做预算预检；配套worker每次调用模型前使用构建器，按实际工具schema计数。新根 Run 默认冻结 `context-v4`，配置可选 `context-v5`。解码和构建按冻结策略处理，v5 的消息顺序、工具产物回填和预算降级见[恢复设计](design.md#会话摘要与上下文恢复)。Memory默认Off，显式Recall通过注入的`RecallTx`在接受事务内查询本地生效投影并冻结。
+当前实现范围：`pkg/contextbuilder`提供`Build`、`ValidateGroup`、`EncodeSnapshot`和`DecodeSnapshot`；`pkg/durable/prepare.go`按Run聚合完整历史组，把系统指令、工具定义、历史组、策略与预算编码进`ContextSnapshot`，并与Run、User消息和事件同事务提交。`Spec.History`保持旧的User/Final扁平视图，工具链保存在快照中。接受前已做预算预检；配套worker每次调用模型前使用构建器，按实际工具schema计数。根 Run、子 Run 和 Goal 续跑仅冻结 `context-v5`。解码与构建拒绝其他策略版本，消息顺序、工具产物回填和预算降级见[恢复设计](design.md#会话摘要与上下文恢复)。Memory默认Off，显式Recall通过注入的`RecallTx`在接受事务内查询本地生效投影并冻结。
 
 执行核心在durable/context.go中保存带格式/策略版本及digest的ContextSnapshot信封，payload由上下文模块编码与解释；durable不导入Memory或builder实现。Run与快照同事务提交，回放读取原记录。Memory、context_builder、execution之间不双向导入；类型转换集中在准备编排和worker adapter，后续更换检索或构建策略不重写租约、步骤和状态协议。
 
@@ -267,7 +267,7 @@ worker每次请求模型前，将冻结材料与本轮Eino消息映射为规范�
 
 单条工具结果默认限制为 16 KiB。配置模型窗口时，使用 16 KiB 与输入 token 预算一半中的较小值，最低 128 字节；初始预览沿 UTF-8 边界保留首尾。软目标低于硬上限时，构建器按软目标推进。超过目标时先移除最低优先级 Memory，再从旧到新折叠历史工具过程、保留问答，然后从旧到新移除完整历史组。缺少最终答复或包含额外 User 输入的历史组保留到整组移除阶段。
 
-历史耗尽后，当前工具结果按顺序缩为预览、成功结果存根、失败结果存根。默认保护最近 1 条免于预算预览，最近 3 条免于存根替换，免裁剪结果跳过两种操作。可选择移除较早的完整当前轮次，至少保留最新一轮。摘要、固定块及最新转向指令参与预算计算。压缩只改变模型投影，模型调用参数中的大字段预览和工具正文存根均保留工具配对。会话水位、恢复记录及工具结果读取见[恢复设计](design.md#会话摘要与上下文恢复)。
+历史耗尽后，超过硬限或启用 `BuildInput.AllowLadder` 时，当前工具结果按顺序缩为预览、成功结果存根、失败结果存根。默认保护最近 1 条免于预算预览，最近 3 条免于存根替换，免裁剪结果跳过两种操作。可选择移除较早的完整当前轮次，至少保留最新一轮。摘要、固定块及最新转向指令参与预算计算。压缩只改变模型投影，模型调用参数中的大字段预览和工具正文存根均保留工具配对。会话水位、恢复记录及工具结果读取见[恢复设计](design.md#会话摘要与上下文恢复)。
 
 必需输入在工具结果预览及适用的当前轮折叠后仍超限时返回明确的ContextBudgetExceeded，不调用模型，也不以同样输入自动Retry。接受前对可确定材料预检，超限则提交失败、不创建Run，HTTP返回400与`ContextBudgetExceeded`；worker以实际工具定义和当前模型输入再次检查，运行中仍超限则保留已存步骤与checkpoint，按Fail边界结束该Run。单条工具预览和当前轮折叠都不能保证调用参数、结果及用户输入永不超限。调用方可调整输入或预算后重新提交。
 

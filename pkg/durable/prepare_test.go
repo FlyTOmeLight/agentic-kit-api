@@ -35,10 +35,10 @@ func TestFreezeContextDefaultAndModelWindowBudgets(t *testing.T) {
 	if decodedDefault.Budget.MaxInputBytes != 128*1024 || decodedDefault.Budget.MaxToolResultBytes != 16*1024 {
 		t.Fatalf("unexpected default budget: %+v", decodedDefault.Budget)
 	}
-	if decodedDefault.Policy.Version != contextbuilder.PolicyVersionV4 ||
+	if decodedDefault.Policy.Version != contextbuilder.PolicyVersionV5 ||
 		decodedDefault.Policy.KeepFullToolResults != contextbuilder.DefaultKeepFullToolResults ||
 		decodedDefault.Policy.KeepRecentToolResults != contextbuilder.DefaultKeepRecentToolResults {
-		t.Fatalf("new run policy = %+v, want context-v4 with default keep counts", decodedDefault.Policy)
+		t.Fatalf("new run policy = %+v, want context-v5 with default keep counts", decodedDefault.Policy)
 	}
 
 	maxTokens := 1000
@@ -159,7 +159,7 @@ func TestHistoryToolIDsAreScopedByRun(t *testing.T) {
 			},
 			{Role: contextbuilder.RoleTool, ToolCallID: "turn_1_tool_0", Content: "current result"},
 		},
-		Policy: contextbuilder.Policy{Version: contextbuilder.PolicyVersionV4},
+		Policy: contextbuilder.Policy{Version: contextbuilder.PolicyVersionV5},
 	})
 	if err != nil {
 		t.Fatalf("repeated step IDs across turns: %v", err)

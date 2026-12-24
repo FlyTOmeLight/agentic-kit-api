@@ -61,7 +61,7 @@ func TestBuildTrimsOldestCompleteGroup(t *testing.T) {
 			History:           []MessageGroup{first, second, third},
 		},
 		CurrentTurn: []Message{{Role: RoleUser, Content: "question four"}},
-		Policy:      Policy{Version: PolicyVersionV4},
+		Policy:      Policy{Version: PolicyVersionV5},
 		Budget:      Budget{CounterVersion: "test-v1"},
 		Counter:     byteTokenCounter{},
 	}
@@ -104,7 +104,7 @@ func TestBuildTrimsLowestPriorityMemoryFirst(t *testing.T) {
 			Memory:            []ContextBlock{low, high},
 		},
 		CurrentTurn: []Message{{Role: RoleUser, Content: "question"}},
-		Policy:      Policy{Version: PolicyVersionV4},
+		Policy:      Policy{Version: PolicyVersionV5},
 		Budget:      Budget{CounterVersion: "test-v1"},
 		Counter:     byteTokenCounter{},
 	}
@@ -118,12 +118,13 @@ func TestBuildTrimsLowestPriorityMemoryFirst(t *testing.T) {
 	if len(result.OmittedSources) != 1 || result.OmittedSources[0].Source.ID != "mem-low" {
 		t.Fatalf("omitted %+v, want mem-low", result.OmittedSources)
 	}
-	if result.Messages[0].Role != RoleSystem {
-		t.Fatalf("memory must be system material, got %+v", result.Messages[0])
+	if len(result.Messages) != 3 || result.Messages[0].Role != RoleSystem ||
+		result.Messages[0].Content != "system" {
+		t.Fatalf("static system message changed: %+v", result.Messages)
 	}
-	if !strings.Contains(result.Messages[0].Content, "important preference") ||
-		strings.Contains(result.Messages[0].Content, "noise") {
-		t.Fatalf("system content %q", result.Messages[0].Content)
+	if turn := result.Messages[1]; turn.Role != RoleUser || !strings.HasPrefix(turn.Content, "[Turn context]") ||
+		!strings.Contains(turn.Content, "important preference") || strings.Contains(turn.Content, "noise") {
+		t.Fatalf("turn context %+v", turn)
 	}
 }
 
@@ -138,7 +139,7 @@ func TestBuildRejectsRequiredInputOverBudget(t *testing.T) {
 			}},
 		},
 		CurrentTurn: []Message{{Role: RoleUser, Content: "question"}},
-		Policy:      Policy{Version: PolicyVersionV4},
+		Policy:      Policy{Version: PolicyVersionV5},
 		Budget:      Budget{CounterVersion: "test-v1"},
 		Counter:     byteTokenCounter{},
 	}
@@ -185,7 +186,7 @@ func TestBuildRejectsIncompleteToolPairing(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			in := BuildInput{
 				CurrentTurn: test.messages,
-				Policy:      Policy{Version: PolicyVersionV4},
+				Policy:      Policy{Version: PolicyVersionV5},
 				Budget:      Budget{CounterVersion: "test-v1"},
 				Counter:     byteTokenCounter{},
 			}
@@ -198,7 +199,7 @@ func TestBuildRejectsIncompleteToolPairing(t *testing.T) {
 
 func TestBuildRejectsEmptyCurrentTurn(t *testing.T) {
 	in := BuildInput{
-		Policy: Policy{Version: PolicyVersionV4},
+		Policy: Policy{Version: PolicyVersionV5},
 	}
 	if _, err := Build(in); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("error %v, want ErrInvalidInput", err)
@@ -217,7 +218,7 @@ func TestBuildRejectsDuplicateToolCallIDs(t *testing.T) {
 			History: []MessageGroup{group("run-1"), group("run-2")},
 		},
 		CurrentTurn: []Message{{Role: RoleUser, Content: "question"}},
-		Policy:      Policy{Version: PolicyVersionV4},
+		Policy:      Policy{Version: PolicyVersionV5},
 		Budget:      Budget{CounterVersion: "test-v1"},
 		Counter:     byteTokenCounter{},
 	}
@@ -237,7 +238,7 @@ func TestBuildDoesNotMutateInputs(t *testing.T) {
 	in := BuildInput{
 		FrozenMaterials: FrozenMaterials{Memory: []ContextBlock{low, high}, History: []MessageGroup{group}},
 		CurrentTurn:     []Message{{Role: RoleUser, Content: "next"}},
-		Policy:          Policy{Version: PolicyVersionV4},
+		Policy:          Policy{Version: PolicyVersionV5},
 		Budget:          Budget{CounterVersion: "test-v1"},
 		Counter:         byteTokenCounter{},
 	}
@@ -279,7 +280,7 @@ func TestBuildHonorsByteLimitWithoutTokenCounter(t *testing.T) {
 	in := BuildInput{
 		FrozenMaterials: FrozenMaterials{SystemInstruction: "system", History: []MessageGroup{first, second}},
 		CurrentTurn:     []Message{{Role: RoleUser, Content: "next"}},
-		Policy:          Policy{Version: PolicyVersionV4},
+		Policy:          Policy{Version: PolicyVersionV5},
 	}
 	all := mustBuild(t, in)
 	in.Budget.MaxInputBytes = all.Usage.InputBytes - messagesMeasure(first.Messages).bytes
@@ -296,7 +297,7 @@ func TestBuildHonorsByteLimitWithoutTokenCounter(t *testing.T) {
 func TestBuildCounterRequirements(t *testing.T) {
 	base := BuildInput{
 		CurrentTurn: []Message{{Role: RoleUser, Content: "question"}},
-		Policy:      Policy{Version: PolicyVersionV4},
+		Policy:      Policy{Version: PolicyVersionV5},
 		Budget:      Budget{MaxInputTokens: 100},
 	}
 	if _, err := Build(base); !errors.Is(err, ErrCounterRequired) {
@@ -309,7 +310,7 @@ func TestBuildCounterRequirements(t *testing.T) {
 }
 
 func TestBuildRejectsUnsupportedPolicy(t *testing.T) {
-	for _, policy := range []Policy{{}, {Version: "context-v9"}} {
+	for _, policy := range []Policy{{Version: ""}, {Version: "context-v9"}} {
 		in := BuildInput{
 			CurrentTurn: []Message{{Role: RoleUser, Content: "question"}},
 			Policy:      policy,
@@ -334,7 +335,7 @@ func TestBuildIsDeterministic(t *testing.T) {
 			History:           []MessageGroup{group},
 		},
 		CurrentTurn: []Message{{Role: RoleUser, Content: "next"}},
-		Policy:      Policy{Version: PolicyVersionV4},
+		Policy:      Policy{Version: PolicyVersionV5},
 		Budget:      Budget{MaxInputTokens: 200, CounterVersion: "test-v1"},
 		Counter:     byteTokenCounter{},
 	}
@@ -364,7 +365,7 @@ func TestBuildPreviewsOversizedToolResults(t *testing.T) {
 			History:           []MessageGroup{historyTurn},
 		},
 		CurrentTurn: currentTurn,
-		Policy:      Policy{Version: PolicyVersionV4},
+		Policy:      Policy{Version: PolicyVersionV5},
 		Budget: Budget{
 			MaxInputTokens:     900,
 			MaxToolResultBytes: 200,

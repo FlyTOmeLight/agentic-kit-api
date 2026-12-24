@@ -83,7 +83,7 @@ func TestBuildHistoryReductionOrder(t *testing.T) {
 					},
 					{Role: RoleTool, ToolCallID: "current-call", Content: "current result"},
 				},
-				Policy:  Policy{Version: PolicyVersionV4},
+				Policy:  Policy{Version: PolicyVersionV5},
 				Budget:  Budget{CounterVersion: CJKWeightedCounterVersion},
 				Counter: byteTokenCounter{},
 			}
@@ -159,7 +159,7 @@ func TestBuildDoesNotCollapseUnfinishedOrMultiUserHistory(t *testing.T) {
 					History: []MessageGroup{historyGroup("old", test.messages...)},
 				},
 				CurrentTurn: []Message{{Role: RoleUser, Content: "next"}},
-				Policy:      Policy{Version: PolicyVersionV4},
+				Policy:      Policy{Version: PolicyVersionV5},
 			}
 			all := mustBuild(t, in)
 			in.Budget.MaxInputBytes = all.Usage.InputBytes - 1
@@ -180,7 +180,7 @@ func TestBuildNeverCollapsesCurrentTurn(t *testing.T) {
 			{Role: RoleTool, ToolCallID: "call", Content: "result"},
 			{Role: RoleAssistant, Content: "answer"},
 		},
-		Policy: Policy{Version: PolicyVersionV4},
+		Policy: Policy{Version: PolicyVersionV5},
 	}
 	in.Budget.MaxInputBytes = mustBuild(t, in).Usage.InputBytes - 1
 	if _, err := Build(in); !errors.Is(err, ErrBudgetExceeded) {

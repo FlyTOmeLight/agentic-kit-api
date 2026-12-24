@@ -127,7 +127,7 @@ Redis Stream 使用事件 seq 作为显式 ID。Lua 在插入前查询该 ID，�
 
 ## 会话摘要与上下文恢复
 
-新根 Run 采用 API 的 `[Context].PolicyVersion`，默认 `context-v4`。专职子 Agent 的技能预检使用同一版本。子 Run 继承父 Run，Goal 自动迭代继承上一 Run，缺少旧快照时才回退到 Store 配置或 v4。两种策略共用 `context-snapshot-v1`，校验原始载荷的 SHA-256 和内外策略版本。恢复按冻结版本执行。
+聊天和应用提交、子 Run、Goal 自动迭代均冻结 `context-v5`，专职子 Agent 的技能预算预检也使用同一策略。快照格式保持 `context-snapshot-v1`。解码时校验原始载荷的 SHA-256 和内外策略版本的一致性，构建与恢复均拒绝其他策略版本。
 
 `context-v5` 的消息顺序是静态系统指令、可选 `[Conversation context]`、完整历史组、可选 `[Turn context]` 和本轮消息（含纠偏）。技能目录即使没有摘要也固定在历史前。压实后使用新摘要和固定块替代历史。全切时允许保留尾为空，要求压实摘要和非空 `query` 固定块同时存在。本轮授权记忆按优先级降序、ID 升序展示，正文隔离边界标记。记忆和文件索引只作参考，整条用户角色的 `[Turn context]` 计入输入预算。
 

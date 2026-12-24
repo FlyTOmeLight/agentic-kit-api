@@ -101,10 +101,6 @@ spec:
             - name: ATTACHMENTS_PRESIGN_TTL_SECONDS
               value: {{ .Values.attachments.presignTTLSeconds | quote }}
             {{- end }}
-            {{- with .Values.context.policyVersion }}
-            - name: CONTEXT_POLICY_VERSION
-              value: {{ . | quote }}
-            {{- end }}
             {{- if .Values.sandbox.enabled }}
             - name: KUBECACHEDIR
               value: /var/cache/agentic-kit

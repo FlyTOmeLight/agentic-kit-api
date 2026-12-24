@@ -38,10 +38,6 @@ BearerToken = "${env:ARTIFACT_BEARER_TOKEN:}"
 TimeoutSeconds = "${env:ARTIFACT_TIMEOUT_SECONDS:30}"
 MaxPayloadBytes = "${env:ARTIFACT_MAX_PAYLOAD_BYTES:262144}"
 
-[Context]
-# Enable context-v5 only after every Worker can restore both versions.
-PolicyVersion = "${env:CONTEXT_POLICY_VERSION:context-v4}"
-
 [Pricing]
 Version = "${env:PRICING_VERSION:}"
 Models = []

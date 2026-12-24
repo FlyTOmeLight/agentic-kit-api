@@ -64,7 +64,6 @@ func TestAPIFrameworkLifecycle(t *testing.T) {
 	t.Setenv("LISTEN_ADDR", "127.0.0.1:0")
 	t.Setenv("GIN_MODE", "test")
 	t.Setenv("SERVER_CONFIG_PATH", "../conf/server/config.toml")
-	t.Setenv("CONTEXT_POLICY_VERSION", contextbuilder.PolicyVersionV5)
 	// Disabled tracing must allow existing exporter and sampler settings in the environment.
 	t.Setenv("TELEMETRY_ENABLED", "false")
 	t.Setenv("TELEMETRY_SAMPLE_RATIO", "1.0")
@@ -223,7 +222,7 @@ ready:
 		t.Fatal(err)
 	}
 	if stored.ContextSnapshot.PolicyVersion != contextbuilder.PolicyVersionV5 {
-		t.Fatalf("configured context policy was not frozen: %q", stored.ContextSnapshot.PolicyVersion)
+		t.Fatalf("unexpected frozen context policy: %q", stored.ContextSnapshot.PolicyVersion)
 	}
 	if _, err := sdkClient.Runs.Get(ctx, &sdk.GetRunRequest{ID: run.ID}); err != nil {
 		t.Fatal(err)

@@ -17,7 +17,6 @@ import (
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/browserproxy"
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/mediaurl"
-	"github.com/FlyTOmeLight/agentic-kit-api/pkg/contextbuilder"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/execution"
 	"github.com/FlyTOmeLight/agentic-kit-api/pkg/telemetry"
 )
@@ -38,7 +37,6 @@ type Service struct {
 	Artifact      Artifact
 	AgentArtifact ArtifactConfig
 	Tenant        TenantConfig
-	Context       ContextConfig
 	Pricing       execution.PricingCatalog
 	Telemetry     telemetry.Config
 }
@@ -80,23 +78,6 @@ type CallbackConfig struct {
 // (such as on-demand read of frozen skill files). Empty disables those routes.
 type WorkerConfig struct {
 	AllowedServices []string
-}
-
-// ContextConfig selects the policy frozen for new root runs.
-type ContextConfig struct {
-	PolicyVersion string
-}
-
-// ResolveContextPolicyVersion keeps existing deployments on v4 until explicitly enabled.
-func (cfg Service) ResolveContextPolicyVersion() (string, error) {
-	switch version := cfg.Context.PolicyVersion; version {
-	case "", contextbuilder.PolicyVersionV4:
-		return contextbuilder.PolicyVersionV4, nil
-	case contextbuilder.PolicyVersionV5:
-		return version, nil
-	default:
-		return "", errors.New("Context.PolicyVersion must be empty, context-v4 or context-v5")
-	}
 }
 
 type AttachmentsConfig struct {
@@ -323,9 +304,6 @@ func validateAgentArtifact(cfg ArtifactConfig) error {
 
 // ValidateAPI checks the standalone HTTP and notification settings.
 func (cfg Service) ValidateAPI() error {
-	if _, err := cfg.ResolveContextPolicyVersion(); err != nil {
-		return err
-	}
 	if _, err := cfg.ResolveAttachments(); err != nil {
 		return err
 	}

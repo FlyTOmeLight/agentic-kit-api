@@ -17,15 +17,16 @@ func TestBuildLadderReducesOneResultAtATime(t *testing.T) {
 	turn[4].ToolName = "read_file"
 	turn[6].Exempt = true
 	in := BuildInput{
+		AllowLadder:     true,
 		FrozenMaterials: FrozenMaterials{BaseSummary: "prior progress"},
 		CurrentTurn:     turn,
-		Policy:          Policy{Version: PolicyVersionV4},
+		Policy:          Policy{Version: PolicyVersionV5},
 		Budget:          Budget{CounterVersion: CJKWeightedCounterVersion},
 		Counter:         cjkWeightedCounter{},
 	}
 	before := appendMessages(nil, turn)
 	withSummary := func(messages []Message) []Message {
-		return append([]Message{renderContext(in.FrozenMaterials.BaseSummary, nil)}, messages...)
+		return append([]Message{renderPreamble(in.FrozenMaterials.BaseSummary, nil)}, messages...)
 	}
 	full := mustBuild(t, in)
 	preview := appendMessages(nil, turn)
@@ -109,7 +110,8 @@ func TestBuildLadderTruncatesOnlyEligibleJSONObjectArguments(t *testing.T) {
 	turn[11].ToolCalls[0].Arguments = object
 	in := BuildInput{
 		CurrentTurn:       turn,
-		Policy:            Policy{Version: PolicyVersionV4, KeepFullToolResults: 2, KeepRecentToolResults: 6},
+		AllowLadder:       true,
+		Policy:            Policy{Version: PolicyVersionV5, KeepFullToolResults: 2, KeepRecentToolResults: 6},
 		Budget:            Budget{CounterVersion: CJKWeightedCounterVersion, MaxToolResultBytes: 4500},
 		Counter:           cjkWeightedCounter{},
 		TargetInputTokens: 1,
@@ -172,7 +174,8 @@ func TestBuildLadderMeasuresMultiToolArgumentReduction(t *testing.T) {
 	}
 	in := BuildInput{
 		CurrentTurn:       turn,
-		Policy:            Policy{Version: PolicyVersionV4},
+		AllowLadder:       true,
+		Policy:            Policy{Version: PolicyVersionV5},
 		Budget:            Budget{CounterVersion: CJKWeightedCounterVersion},
 		Counter:           cjkWeightedCounter{},
 		TargetInputTokens: 1,
@@ -186,18 +189,32 @@ func TestBuildLadderMeasuresMultiToolArgumentReduction(t *testing.T) {
 }
 
 func TestBuildAndSnapshotRejectUnsupportedPolicies(t *testing.T) {
-	for _, version := range []string{"context-v1", "context-v2", "context-v3"} {
+	for _, number := range []int{1, 2, 3, 4, 6} {
+		version := fmt.Sprintf("context-v%d", number)
 		policy := Policy{Version: version}
-		if _, err := Build(BuildInput{Policy: policy}); !errors.Is(err, ErrUnsupportedPolicy) {
+		in := BuildInput{Policy: policy, CurrentTurn: []Message{{Role: RoleUser, Content: "query"}}}
+		if _, err := Build(in); !errors.Is(err, ErrUnsupportedPolicy) {
 			t.Errorf("Build with %s: %v", version, err)
 		}
-		if _, err := EncodeSnapshot(Snapshot{Policy: policy}); !errors.Is(err, ErrUnsupportedPolicy) {
+		snapshot := testSnapshot(MemoryOff)
+		snapshot.Policy = policy
+		if _, err := EncodeSnapshot(snapshot); !errors.Is(err, ErrUnsupportedPolicy) {
 			t.Errorf("EncodeSnapshot with %s: %v", version, err)
+		}
+		payload, err := json.Marshal(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		envelope := Envelope{
+			Format: SnapshotFormatV1, PolicyVersion: version, Payload: payload, Digest: digest(payload),
+		}
+		if _, err := DecodeSnapshot(envelope); !errors.Is(err, ErrUnsupportedPolicy) {
+			t.Errorf("DecodeSnapshot with %s: %v", version, err)
 		}
 	}
 	for _, policy := range []Policy{
-		{Version: PolicyVersionV4, KeepFullToolResults: -1},
-		{Version: PolicyVersionV4, KeepRecentToolResults: -1},
+		{Version: PolicyVersionV5, KeepFullToolResults: -1},
+		{Version: PolicyVersionV5, KeepRecentToolResults: -1},
 	} {
 		if _, err := Build(BuildInput{Policy: policy}); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("Build with %+v: %v", policy, err)

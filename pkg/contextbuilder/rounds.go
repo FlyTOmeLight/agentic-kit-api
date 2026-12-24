@@ -43,15 +43,6 @@ func dropOldestRounds(
 	return clean, dropped, droppedInitialQuery
 }
 
-func hasPinnedQuery(pinned []PinnedBlock, query string) bool {
-	for _, block := range pinned {
-		if block.Label == "query" || block.Content == query {
-			return true
-		}
-	}
-	return false
-}
-
 // dropOrphanToolMessages removes stray tool results and discards incomplete
 // assistant/tool chains. Valid chains pass through unchanged.
 func dropOrphanToolMessages(messages []Message) []Message {

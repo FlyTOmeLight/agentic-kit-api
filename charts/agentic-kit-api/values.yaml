@@ -55,10 +55,6 @@ attachments:
   presignedPublicOrigins: []
   # Zero uses the 300-second default.
   presignTTLSeconds: null
-context:
-  # Empty leaves conf/server/config.toml default (context-v4) in effect.
-  # Roll out workers supporting context-v5 before setting context-v5 here.
-  policyVersion: ""
 sandbox:
   enabled: false
   apiImage: ""

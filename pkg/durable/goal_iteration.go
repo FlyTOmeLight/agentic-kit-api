@@ -178,7 +178,6 @@ func (s *Store) QueueGoalIteration(ctx context.Context) (*Run, error) {
 		memory.SelectionOff,
 		nil,
 		files,
-		s.inheritedPolicy(previous.ContextSnapshot),
 	)
 	if err != nil {
 		return nil, err

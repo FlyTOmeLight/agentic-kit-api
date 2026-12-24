@@ -2,6 +2,8 @@
 
 本文件按日期保留历史检查结果，条目中的路径、版本和限制描述当时的实现。当前功能、布局和契约分别以 README、docs/layout.md 和 docs/api.md 为准；可复用经验见 docs/lessons/。
 
+当前上下文构建和恢复仅支持 `context-v5`，详见[会话摘要与上下文恢复](design.md#会话摘要与上下文恢复)。下文旧版本记录仅用于追溯当时的验证范围。
+
 ## 2026-11-23 上下文压缩 v4 与溢出自愈
 
 在基于 `origin/main` 的隔离工作树 `feat/context-v4-compression`（API）与 `feat/context-v4-compression-worker`（Worker）完成移植与联合验证，保留上游 Memory 作用域隔离、PR #20 续跑快照与 PR #7 已计费摘要持久化及 `RecordDecision` 失败保护。

@@ -104,9 +104,7 @@ artifact 出站请求统一使用 API 自身的 `Tenant.ServiceAPIKey` 作为 Be
 
 消息与对应任务状态在同一事务提交。客户端可以用会话消息列表展示历史，用 Run SSE 展示当前任务进度；Event 不作为聊天记录。Run 接受时冻结会话历史和上下文策略。已经压缩的消息仍可通过会话消息列表读取。
 
-`context-v4` 在有历史摘要或交互固定块时提示模型按最近的用户消息理解任务意图，并继续遵循系统和策略约束。只有 `files` 或 `skills` 目录时，渲染保持原格式。
-
-`context-v5` 将 `skills` 固定在历史之前，记忆与文件索引在历史之后独立展示。任务意图以已固定的原始提问、最新真实提问和用户纠偏为准，摘要和 `[Turn context]` 中的参考材料不能覆盖系统或策略约束。策略由服务端冻结，客户端请求字段保持不变。
+服务端只使用 `context-v5`。系统消息只含静态指令，`[Conversation context]` 将技能目录、摘要和固定块放在历史之前，`[Turn context]` 在历史之后展示参考记忆与文件索引。任务意图以已固定的原始提问、最新真实提问和用户纠偏为准，摘要和 `[Turn context]` 中的参考材料不能覆盖系统或策略约束。策略由服务端冻结，客户端请求字段保持不变。
 
 Worker 可凭活动租约使用共享持久层的 `ListSessionHistory` 和 `ReadStepResult`。目录以当前 Run 首条消息为界，按 `seq` 倒序读取其之前的同会话消息。没有当前 Run 消息时，读取会话现有的可见前缀。来源 Run 必须属于同租户、项目和 owner，Fork 继承的消息也按此规则读取。
 
@@ -134,7 +132,7 @@ Worker 可凭活动租约使用共享持久层的 `ListSessionHistory` 和 `Read
 - 上下文构建器只在当前首问保留模型支持的直传引用。公网 `https://` 图片和视频沿用单个 50 MiB 的提交上限，声明大小可省略。公网 `https://` PDF 需要声明 `document` 模态并使用 `application/pdf`，声明大小可省略，已知大小最多 20 MiB。Artifact 直传需要 Run 启用 `directArtifactAttachments`，文件须是冻结的图片、视频或 PDF，且已知大小在 1 字节到 20 MiB 之间。其余引用和历史附件使用 `[Attachments]` 元数据。
 - 直传引用的 URI 长度计入输入字节，图片、视频和 PDF 分别额外计 1024、2048 和 4096 token。API 冻结的是提交时的公网 HTTPS URI 或固定版本的 `artifact://` URI。Worker 访问取得的短期 URL 与原始字节只存在于访问响应中。
 - 用户消息保存 `attachments`。工具写入或编辑文件时可随工具结果提交 `artifacts`，每项有 `path`、`action`（`written` 或 `edited`），可选 `name`、`mediaType`、`sizeBytes` 和 `provider`（`AIO` 或 `Sandbox`）。工具步骤、结果消息和 checkpoint 在同一事务提交。
-- 上下文的 `files` 固定块合并当前轮和本会话已完成 Run 的文件记录，以来源和 URI 去重，新记录优先。本会话已完成 Run 的索引不受会话历史压缩游标影响，最多展示 50 条和 4 KiB，并受本轮上下文预算约束且不会挤掉首问。`[attachment]` 表示附件引用。`[workspace/accessible]` 表示当前 Run 使用同一 AIO 工作区或已确认的沙箱恢复链。`[workspace/historical]` 表示可查到路径记录，但当前工作区未确认可读。索引本身不授予读取权限。子 Run 默认不继承父会话附件与文件索引，需要交接的文件由父 Agent 在子任务描述中显式传递。
+- `[Turn context]` 中的 `files` 索引合并当前轮和本会话已完成 Run 的文件记录，以来源和 URI 去重，首问附件优先，预算不足时从末尾逐行裁剪。本会话已完成 Run 的索引不受会话历史压缩游标影响，最多展示 50 条和 4 KiB，并受本轮上下文预算约束且不会挤掉首问。`[attachment]` 表示附件引用。`[workspace/accessible]` 表示当前 Run 使用同一 AIO 工作区或已确认的沙箱恢复链。`[workspace/historical]` 表示可查到路径记录，但当前工作区未确认可读。索引本身不授予读取权限。子 Run 默认不继承父会话附件与文件索引，需要交接的文件由父 Agent 在子任务描述中显式传递。
 - `context-v5` 将本轮未压实的工具产物逐行注记在对应工具结果末尾。工具结果被预算预览、存根化或整轮移除时，相关文件回填到 `[Turn context]` 的 `files` 索引。
 
 任务状态为 Queued、Running、WaitingClarification、NeedsReview、WaitingExternal、Blocked、Completed、Failed、Canceled。等待状态时，GET /v1/runs/{id} 与 Run 列表项从 `durable_run` 显式列返回 `waitingStep` 与 `waitingKind`（`Clarification` 或 `Review`），不再从 worker 私有 checkpoint JSON 解析。`POST /v1/runs/{id}/answer` 在 `WaitingClarification` 且 `waitingKind=Clarification` 时提交澄清；`POST /v1/runs/{id}/resolve` 在 `NeedsReview` 且 `waitingKind=Review` 时提交人工确认的工具结果。两处请求体仍为 `stepID` 与 `result`，`stepID` 必须等于当前 `waitingStep`；`result` 是提供给模型的用户回答或已确认工具结果。相关 SSE 事件 payload 在保留 `waitingStep` 的同时新增 `waitingKind`。

@@ -840,7 +840,10 @@ func TestWorkerMergeResolvesSubjectFromTargetRecalledInModelContext(t *testing.T
 		t.Run(string(target.Kind), func(t *testing.T) {
 			wantRef := fmt.Sprintf("[memory id=%q revision=%d", target.ID, target.Revision)
 			if !strings.Contains(rendered.String(), wantRef) ||
-				!strings.Contains(rendered.String(), "["+string(target.Kind)+"] "+target.Summary) ||
+				!strings.Contains(
+					rendered.String(),
+					`\u005b`+string(target.Kind)+"] "+target.Summary,
+				) ||
 				strings.Contains(rendered.String(), target.SubjectKey) {
 				t.Fatalf(
 					"model context omitted reference or disclosed the subject: %s",

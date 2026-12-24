@@ -1,7 +1,6 @@
 package durable
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -12,16 +11,14 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/schema"
-	"github.com/FlyTOmeLight/agentic-kit-api/pkg/contextbuilder"
 )
 
 // Store executes durable transactions. Open owns its pool; New borrows a
 // database whose lifetime is managed by the caller.
 type Store struct {
-	db                   *gorm.DB
-	owned                bool
-	browserEnabled       bool
-	contextPolicyVersion string
+	db             *gorm.DB
+	owned          bool
+	browserEnabled bool
 }
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
@@ -64,17 +61,6 @@ func New(database *frameworkdb.DB) (*Store, error) {
 func (s *Store) WithBrowserEnabled(enabled bool) *Store {
 	s.browserEnabled = enabled
 	return s
-}
-
-// WithContextPolicyVersion configures new root runs before serving. Empty
-// selects v4. Children and goal continuations inherit an existing snapshot.
-func (s *Store) WithContextPolicyVersion(version string) *Store {
-	s.contextPolicyVersion = version
-	return s
-}
-
-func (s *Store) inheritedPolicy(snapshot ContextSnapshot) string {
-	return cmp.Or(snapshot.PolicyVersion, s.contextPolicyVersion, contextbuilder.PolicyVersionV4)
 }
 
 func (s *Store) Close() {

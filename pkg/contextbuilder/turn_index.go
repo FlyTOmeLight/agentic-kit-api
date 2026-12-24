@@ -7,7 +7,7 @@ import (
 	"github.com/FlyTOmeLight/agentic-kit-api/internal/mediaurl"
 )
 
-// A turnIndex belongs to one v5 projection. The order comes from the messages,
+// A turnIndex belongs to one projection. The order comes from the messages,
 // never iteration over the caller's map or the order of ladder passes.
 type turnIndex struct {
 	attachments []FileIndexEntry

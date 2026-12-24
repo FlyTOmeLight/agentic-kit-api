@@ -191,7 +191,6 @@ func TestPrepareRedactsLegacyCredentialAttachments(t *testing.T) {
 		memory.SelectionOff,
 		nil,
 		files,
-		"",
 	)
 	if err != nil {
 		t.Fatal(err)

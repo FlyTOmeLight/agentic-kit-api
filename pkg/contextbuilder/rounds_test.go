@@ -28,7 +28,7 @@ func TestBuildDropsCompleteRoundsAndKeepsPinnedQuery(t *testing.T) {
 			)},
 		},
 		CurrentTurn:            turn,
-		Policy:                 Policy{Version: PolicyVersionV4},
+		Policy:                 Policy{Version: PolicyVersionV5},
 		CompactedSummary:       "new summary",
 		PinnedBlocks:           []PinnedBlock{{Label: "query", Content: query}},
 		Steers:                 []string{"", "latest steer"},
@@ -71,7 +71,7 @@ func TestBuildPreambleOrderingAndSoftLimits(t *testing.T) {
 		},
 		PinnedBlocks: []PinnedBlock{{Label: "query", Content: "pin"}},
 		CurrentTurn:  []Message{{Role: RoleUser, Content: "current"}},
-		Policy:       Policy{Version: PolicyVersionV4},
+		Policy:       Policy{Version: PolicyVersionV5},
 	}
 	withSummary := mustBuild(t, in)
 	if !strings.Contains(withSummary.Messages[0].Content, "summary") ||
@@ -83,11 +83,9 @@ func TestBuildPreambleOrderingAndSoftLimits(t *testing.T) {
 	}
 	in.FrozenMaterials.BaseSummary = ""
 	pinnedOnly := mustBuild(t, in)
-	if pinnedOnly.Messages[0].Content != "old question" ||
-		!strings.Contains(
-			pinnedOnly.Messages[2].Content,
-			"pin",
-		) || pinnedOnly.Messages[3].Content != "current" {
+	if !strings.Contains(pinnedOnly.Messages[0].Content, "pin") ||
+		pinnedOnly.Messages[1].Content != "old question" || pinnedOnly.Messages[2].Content != "old answer" ||
+		pinnedOnly.Messages[3].Content != "current" {
 		t.Fatalf("pin ordering: %+v", pinnedOnly.Messages)
 	}
 	in.Budget.MaxInputBytes = pinnedOnly.Usage.InputBytes
@@ -145,7 +143,7 @@ func TestBuildAutoPinsDroppedInitialUserQuery(t *testing.T) {
 	in := BuildInput{
 		FrozenMaterials:        FrozenMaterials{SystemInstruction: "system"},
 		CurrentTurn:            turn,
-		Policy:                 Policy{Version: PolicyVersionV4},
+		Policy:                 Policy{Version: PolicyVersionV5},
 		AllowDropCurrentRounds: true,
 	}
 	in.Budget.MaxInputBytes = 420 + int64(len(contextIntentNote))

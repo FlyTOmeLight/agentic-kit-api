@@ -9,8 +9,7 @@ import (
 // Build composes model input from frozen materials and the current turn,
 // reducing it toward the requested target before checking the hard limits.
 func Build(in BuildInput) (BuildResult, error) {
-	v5 := in.Policy.Version == PolicyVersionV5
-	if in.Policy.Version != PolicyVersionV4 && !v5 {
+	if in.Policy.Version != PolicyVersionV5 {
 		return BuildResult{}, ErrUnsupportedPolicy
 	}
 	if in.Policy.KeepFullToolResults < 0 || in.Policy.KeepRecentToolResults < 0 {
@@ -19,12 +18,10 @@ func Build(in BuildInput) (BuildResult, error) {
 	if err := validateBudget(in.Budget); err != nil {
 		return BuildResult{}, err
 	}
-	// A full v5 compaction may leave no tail. Keep the original query in
+	// A full compaction may leave no tail. Keep the original query in
 	// the same prefix when the next assistant/tool batch arrives.
-	if len(in.CurrentTurn) == 0 {
-		if !v5 || in.CompactedSummary == "" || !hasQueryPin(in.PinnedBlocks) {
-			return BuildResult{}, ErrInvalidInput
-		}
+	if len(in.CurrentTurn) == 0 && (in.CompactedSummary == "" || !hasQueryPin(in.PinnedBlocks)) {
+		return BuildResult{}, ErrInvalidInput
 	}
 	tokenLimit, byteLimit := in.Budget.InputTokenLimit(), in.Budget.InputByteLimit()
 	tokenTarget := minPositive(tokenLimit, in.TargetInputTokens)
@@ -45,11 +42,8 @@ func Build(in BuildInput) (BuildResult, error) {
 		summary = in.CompactedSummary
 		materials.History = nil
 	}
-	pinned, filesPin := initialPins(in)
-	prefix := func(blocks []PinnedBlock) Message {
-		return renderPreamble(summary, blocks, in.Policy.Version)
-	}
-	preamble := prefix(pinned)
+	pinned := initialPins(in)
+	preamble := renderPreamble(summary, pinned)
 	seenCalls := make(map[string]bool)
 	if err := validateMaterials(materials, seenCalls); err != nil {
 		return BuildResult{}, err
@@ -75,19 +69,10 @@ func Build(in BuildInput) (BuildResult, error) {
 	})
 	system := materials.SystemInstruction
 	var turnContext Message
-	var index turnIndex
-	var files string
-	if v5 {
-		index = annotateArtifacts(in, currentTurn)
-		files = index.render()
-	}
-	// V4 embeds memory in system text. V5 measures the complete optional user
-	// message, including its envelope, each time either part changes.
+	index := annotateArtifacts(in, currentTurn)
+	files := index.render()
+	// Count the entire optional message whenever memory or the index changes.
 	measureMemory := func() measurement {
-		if !v5 {
-			system = renderSystem(materials.SystemInstruction, memory)
-			return measureText(in.Counter, system)
-		}
 		turnContext = renderTurnContext(memory, files)
 		if turnContext.Content == "" {
 			return measurement{}
@@ -97,9 +82,7 @@ func Build(in BuildInput) (BuildResult, error) {
 	memoryMeasure := measureMemory()
 
 	total := measurement{tokens: in.Budget.ProtocolOverheadTokens}
-	if v5 {
-		total.add(measureText(in.Counter, system))
-	}
+	total.add(measureText(in.Counter, system))
 	for _, tool := range materials.Tools {
 		total.add(measureText(in.Counter, toolText(tool)))
 	}
@@ -161,7 +144,7 @@ func Build(in BuildInput) (BuildResult, error) {
 		historyMeasures = historyMeasures[1:]
 		collapsed = collapsed[1:]
 	}
-	if !v5 || in.AllowLadder || overBudget(total, tokenLimit, byteLimit) {
+	if in.AllowLadder || overBudget(total, tokenLimit, byteLimit) {
 		replace := func(m *Message, content string) bool {
 			bodyLen, annotated := index.visible[m.ToolCallID]
 			if !annotated {
@@ -179,7 +162,7 @@ func Build(in BuildInput) (BuildResult, error) {
 			return true
 		}
 		ladderStop := overTarget
-		if v5 && !in.AllowLadder {
+		if !in.AllowLadder {
 			ladderStop = func(m measurement) bool { return overBudget(m, tokenLimit, byteLimit) }
 		}
 		result.LadderPreviewed, result.LadderStubbed = applyLadder(
@@ -187,26 +170,12 @@ func Build(in BuildInput) (BuildResult, error) {
 		)
 	}
 	result.ProjectedToolResults = result.LadderStubbed
-	preambleWithoutFiles := func(blocks []PinnedBlock) Message {
-		if filesPin < 0 {
-			return prefix(blocks)
-		}
-		filtered := make([]PinnedBlock, 0, len(blocks)-1)
-		filtered = append(filtered, blocks[:filesPin]...)
-		filtered = append(filtered, blocks[filesPin+1:]...)
-		return renderContext(summary, filtered)
-	}
+
 	// Never drop the user's question just to make room for optional files.
 	// Memory has already been exhausted whenever we are still over target.
 	core := total
-	if v5 && in.AllowDropCurrentRounds && overTarget(total) {
+	if in.AllowDropCurrentRounds && overTarget(total) {
 		core.sub(memoryMeasure)
-	}
-	if in.AllowDropCurrentRounds && filesPin >= 0 {
-		core.sub(measureText(in.Counter, messageText(preamble)))
-		if without := preambleWithoutFiles(pinned); without.Content != "" {
-			core.add(measureText(in.Counter, messageText(without)))
-		}
 	}
 	if in.AllowDropCurrentRounds && overTarget(core) {
 		beforeDrop := currentTurn
@@ -217,22 +186,16 @@ func Build(in BuildInput) (BuildResult, error) {
 			&core,
 			overTarget,
 		)
-		queryPinned := hasPinnedQuery(pinned, droppedInitialQuery)
-		if v5 {
-			queryPinned = hasQueryPin(pinned)
-		}
-		if droppedInitialQuery != "" && !queryPinned {
-			if before := preambleWithoutFiles(pinned); before.Content != "" {
-				core.sub(measureText(in.Counter, messageText(before)))
+		if droppedInitialQuery != "" && !hasQueryPin(pinned) {
+			if preamble.Content != "" {
+				core.sub(measureText(in.Counter, messageText(preamble)))
 			}
 			pinned = append(pinned, PinnedBlock{
 				Label:   "query",
 				Content: droppedInitialQuery,
 			})
-			after := preambleWithoutFiles(pinned)
-			if after.Content != "" {
-				core.add(measureText(in.Counter, messageText(after)))
-			}
+			preamble = renderPreamble(summary, pinned)
+			core.add(measureText(in.Counter, messageText(preamble)))
 			if overTarget(core) {
 				var moreDropped int
 				currentTurn, moreDropped, _ = dropOldestRounds(
@@ -244,51 +207,27 @@ func Build(in BuildInput) (BuildResult, error) {
 				result.DroppedRounds += moreDropped
 			}
 		}
-		preamble = prefix(pinned)
+		keptTools := make(map[string]bool, len(currentTurn))
+		for _, m := range currentTurn {
+			if m.Role == RoleTool && m.ToolCallID != "" {
+				keptTools[m.ToolCallID] = true
+			}
+		}
+		for _, m := range beforeDrop {
+			if m.Role == RoleTool && !keptTools[m.ToolCallID] {
+				delete(index.visible, m.ToolCallID)
+			}
+		}
+		files = index.render()
 		total = core
-		if v5 {
-			keptTools := make(map[string]bool, len(currentTurn))
-			for _, m := range currentTurn {
-				if m.Role == RoleTool && m.ToolCallID != "" {
-					keptTools[m.ToolCallID] = true
-				}
-			}
-			for _, m := range beforeDrop {
-				if m.Role == RoleTool && !keptTools[m.ToolCallID] {
-					delete(index.visible, m.ToolCallID)
-				}
-			}
-			files = index.render()
-			memoryMeasure = measureMemory()
-			total.add(memoryMeasure)
-		}
-		if filesPin >= 0 {
-			if without := preambleWithoutFiles(pinned); without.Content != "" {
-				total.sub(measureText(in.Counter, messageText(without)))
-			}
-			if preamble.Content != "" {
-				total.add(measureText(in.Counter, messageText(preamble)))
-			}
-		}
+		memoryMeasure = measureMemory()
+		total.add(memoryMeasure)
 	}
 	// An optional index must not displace a first question that fits.
 	// Trim from the end to retain current and recent entries first.
 	for files != "" && overTarget(total) {
 		files = files[:max(0, strings.LastIndexByte(files, '\n'))]
 		remeasureMemory()
-	}
-	for filesPin >= 0 && overTarget(total) {
-		total.sub(measureText(in.Counter, messageText(preamble)))
-		if end := strings.LastIndexByte(pinned[filesPin].Content, '\n'); end >= 0 {
-			pinned[filesPin].Content = pinned[filesPin].Content[:end]
-		} else {
-			pinned = append(pinned[:filesPin], pinned[filesPin+1:]...)
-			filesPin = -1
-		}
-		preamble = renderContext(summary, pinned)
-		if preamble.Content != "" {
-			total.add(measureText(in.Counter, messageText(preamble)))
-		}
 	}
 	if overBudget(total, tokenLimit, byteLimit) {
 		return BuildResult{}, exceeded(total, tokenLimit, byteLimit)
@@ -297,7 +236,7 @@ func Build(in BuildInput) (BuildResult, error) {
 	if system != "" {
 		result.Messages = append(result.Messages, Message{Role: RoleSystem, Content: system})
 	}
-	if summary != "" || (v5 && preamble.Content != "") {
+	if preamble.Content != "" {
 		result.Messages = append(result.Messages, preamble)
 	}
 	for i, group := range history {
@@ -305,9 +244,6 @@ func Build(in BuildInput) (BuildResult, error) {
 		if collapsed[i] {
 			result.CollapsedSources = append(result.CollapsedSources, group.Source)
 		}
-	}
-	if !v5 && summary == "" && preamble.Content != "" {
-		result.Messages = append(result.Messages, preamble)
 	}
 	if turnContext.Content != "" {
 		result.Messages = append(result.Messages, turnContext)
@@ -330,27 +266,16 @@ func hasQueryPin(blocks []PinnedBlock) bool {
 	})
 }
 
-// Only v4 keeps an optional file index in the preamble. V5 always builds
-// both directories from their structured inputs, ignoring stale pins.
-func initialPins(in BuildInput) ([]PinnedBlock, int) {
-	v5 := in.Policy.Version == PolicyVersionV5
+// Rebuild the skill directory from frozen materials. Files belong in turn context.
+func initialPins(in BuildInput) []PinnedBlock {
 	pinned := slices.Clone(in.PinnedBlocks)
-	skills, hasSkills := RenderSkillDirectory(in.FrozenMaterials.Skills)
 	pinned = slices.DeleteFunc(pinned, func(pin PinnedBlock) bool {
-		return (pin.Label == "skills" && (v5 || hasSkills)) || (v5 && pin.Label == "files")
+		return pin.Label == "skills" || pin.Label == "files"
 	})
-	if hasSkills {
+	if skills, ok := RenderSkillDirectory(in.FrozenMaterials.Skills); ok {
 		pinned = append(pinned, skills)
 	}
-	if v5 {
-		return pinned, -1
-	}
-	liveFiles := append(attachmentFileIndex(in.CurrentTurn[0].Attachments), in.FileIndex...)
-	if files, ok := RenderFileIndex(in.FrozenMaterials.FileIndex, liveFiles); ok {
-		pinned = slices.DeleteFunc(pinned, func(pin PinnedBlock) bool { return pin.Label == "files" })
-		return append(pinned, files), len(pinned)
-	}
-	return pinned, -1
+	return pinned
 }
 
 func collapseHistory(messages []Message) []Message {

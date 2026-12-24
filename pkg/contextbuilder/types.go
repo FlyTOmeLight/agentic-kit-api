@@ -6,7 +6,6 @@ package contextbuilder
 import "encoding/json"
 
 const (
-	PolicyVersionV4              = "context-v4"
 	PolicyVersionV5              = "context-v5"
 	DefaultKeepFullToolResults   = 1
 	DefaultKeepRecentToolResults = 3
@@ -186,12 +185,12 @@ type BuildInput struct {
 	TargetInputBytes          int64
 	AllowDropCurrentRounds    bool
 
-	// AllowLadder permits v5 to rewrite older tool results for a soft target.
-	// Hard limits always permit reduction, as does v4.
+	// AllowLadder permits rewriting older tool results for a soft target.
+	// Hard limits always permit reduction.
 	AllowLadder bool
 
 	// LiveArtifactFiles maps current tool call IDs to newest-first files.
-	// V5 annotates the result and moves hidden entries into the turn index.
+	// Build annotates the result and moves hidden entries into the turn index.
 	LiveArtifactFiles map[string][]FileIndexEntry
 }
 

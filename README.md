@@ -14,7 +14,7 @@
 
 | 归属 | 负责内容 |
 | --- | --- |
-| **本内核负责**（API + Worker） | Agent 草稿与不可变版本（`artifact-go`）、多轮会话与消息事实、持久化任务（Run / Goal / Child Run）、运行中 Steer 与外部 HMAC 回调、基于数据库租约与 `epoch` 的跨进程崩溃接管、上下文预算与压缩投影（默认 `context-v4`，可选 `context-v5`）、受控 Memory 维护与本地召回、冻结计价账本（Token/USD）与未知消费阻断、可选 K8s Guard + LayerFS 沙箱控制面 |
+| **本内核负责**（API + Worker） | Agent 草稿与不可变版本（`artifact-go`）、多轮会话与消息事实、持久化任务（Run / Goal / Child Run）、运行中 Steer 与外部 HMAC 回调、基于数据库租约与 `epoch` 的跨进程崩溃接管、上下文预算与压缩投影（`context-v5`）、受控 Memory 维护与本地召回、冻结计价账本（Token/USD）与未知消费阻断、可选 K8s Guard + LayerFS 沙箱控制面 |
 | **外部调用方负责**（通过 [Go SDK](sdk/go/agenticv1/README.md) 接入） | 项目工作台、企业成员与业务 RBAC 权限等级、垂直场景模板（Writing / Coding / Personal）、可视化 DAG 工作流、技能包与插件市场、IM 机器人渠道、定时触发器（Cron）、离线评测集与数据集管理 |
 
 执行请求可以携带 `tenant`、`project`、`actor`、`task` 等上下文，核心只据此隔离会话、任务与记忆快照，不在核心内部维护业务权限等级或工作流审批状态。
@@ -56,7 +56,7 @@ flowchart LR
 | **Session / Message** | 多轮会话、会话行锁下的单调 `seq` 消息、同会话单活动 Run 限制、按会话固定的 Agent 灰度版本、按 `(owner, tenant, project, taskID)` 复用的应用会话、单事务会话分叉（`POST /v1/sessions/{id}/fork`，含压缩水位推导与 LayerFS 检查点联动）、幂等提交与历史分页 |
 | **Run / Execution / Goal** | 提交、查询、取消（级联取消子 Run）、`WaitingClarification` / `NeedsReview` / `Blocked` 人工恢复、外部 HMAC 回调、Goal 预算/Stall/Steer/验收闭环、脱敏 `RunTrace` 与 SSE 回放 |
 | **Durable / Outbox** | API 与 Worker 共用的执行事务、数据库时钟租约与 `epoch` 隔离、步骤意图与重放、状态/消息/事件同事务提交、单 Run 保序 Outbox 投递 |
-| **Context（默认 `context-v4`）** | 配置 `model.contextWindow` 时必配正数且小于窗口的 `model.maxTokens`，输入预算取两者之差，按 `cjk-weighted-v1`（CJK 字符权重 2、其余权重 1，总权重除以 3 向上取整）并扣减 256 token 协议预留；未配窗口时默认 128 KiB 输入字节上限。单条工具结果默认最多向模型展示 16 KiB（配窗口时再上限为输入预算的一半，最低 128 B）。裁剪顺序：移除低优先级 Memory -> 折叠历史工具链 -> 移除最旧完整历史组 -> 预览较旧当前结果与大参数 -> 先成功再失败压为带 `read_step_result` 句柄的可恢复存根 -> 可选当前轮淘汰并固定原始提问。完整消息留存 PostgreSQL，冻结快照存 `text` 列并校验 SHA-256，仅在 `BoundaryComplete` 推进会话摘要水位 |
+| **Context（`context-v5`）** | 配置 `model.contextWindow` 时必配正数且小于窗口的 `model.maxTokens`，输入预算取两者之差，按 `cjk-weighted-v1`（CJK 字符权重 2、其余权重 1，总权重除以 3 向上取整）并扣减 256 token 协议预留；未配窗口时默认 128 KiB 输入字节上限。单条工具结果默认最多向模型展示 16 KiB（配窗口时再上限为输入预算的一半，最低 128 B）。裁剪顺序：移除低优先级 Memory -> 折叠历史工具链 -> 移除最旧完整历史组 -> 预览较旧当前结果与大参数 -> 先成功再失败压为带 `read_step_result` 句柄的可恢复存根 -> 可选当前轮淘汰并固定原始提问。完整消息留存 PostgreSQL，冻结快照存 `text` 列并校验 SHA-256，仅在 `BoundaryComplete` 推进会话摘要水位 |
 | **Memory** | 支持 `OwnerPrivate`、租户级 `ActorPrivate` 与项目内 `ActorProject` 的人工创建、读取、纠正、停用、显式 Restore 与已生效版本历史查询；项目读取、召回与写入按同租户、项目和用户隔离并实时核验 Forge `read`/`write` 权限。`ActorProject` 默认 `Private`，标为 `Project` 的条目可进入项目应用执行。聊天与应用执行默认 `Off`，显式 `Recall` 在接受事务内按输出受众冻结本地投影。可选 `artifact-go` 归档通过持久回执衔接远端与本地生效，后台在核验写权限后继续未完成操作。`ProjectShared`、自动提炼、语义检索和版本物理删除仍待实施（详见 [Memory 设计](docs/memory-design.md)） |
 | **Pricing / Usage** | API 提交期冻结单价快照，`durable_usage` 按 `(run_id, turn, call)` 幂等累加主模型与摘要消费；缺失 usage 或拆分明细按故障阻断，派发中崩溃保留 `InflightModel` 置为 `Blocked` |
 | **Sandbox（可选）** | `internal/sandboxcenter` 管理无特权 `Guard` Pod（UDS 控制通道）、命令回执去重（`X-Sandbox-Operation-ID` / `502 OutcomeUnknown`）以及 `Saver` + `Verifier` + `initContainer` 跨 Run 工作区保存与恢复 |
@@ -204,17 +204,15 @@ Agent 发布与版本读取使用 API 自身的 `Tenant.ServiceAPIKey` 出站访
 * 配置 `Endpoint` 后，启动要求绝对 HTTP(S) URL、非空 `StoreID` / `TenantID` / `BearerToken`、1～60 秒超时及 1～262144 字节 payload 上限。`TimeoutSeconds` 是单次客户端请求超时，Archive 的集合创建与发布另受 1 分钟总预算约束。已有绑定不会随配置修改自动迁移，本地条目也不会自动补归档。
 * `BearerToken` 证明调用 artifact 服务的部署身份（须在 Artifact 的 `forgeTenant.allowedPropagationServices` 白名单中）；`agent-memory` 归档仅通过受信服务入口访问，项目读权限由 Memory API 核验。Helm 将非敏感 values 渲染为显式 env（同名 `envFrom` Secret 不会覆盖），`BearerToken` 通过 `existingSecret` 注入而不写入 values。
 
-#### 上下文策略 `[Context]`
+#### 上下文策略
 
-`PolicyVersion` 为空时使用 `context-v4`，可显式设为 `context-v4` 或 `context-v5`。随包 TOML 从 `CONTEXT_POLICY_VERSION` 读取。非法值会阻止 API 启动。聊天和应用提交的新根 Run 按启动配置冻结，幂等回放沿用原快照。子 Run 继承父 Run 的策略，Goal 续跑继承上一迭代的策略。
+聊天、应用、子 Run 和 Goal 续跑统一冻结 `context-v5`，幂等回放沿用原快照。构建和恢复只接受这一策略版本。
 
 `context-v5` 将技能目录、摘要和压实固定块放在历史之前，系统消息只含静态指令。本轮参考记忆与文件索引单独置于历史之后。默认仅超硬限时改写旧工具结果，调用方可用 `BuildInput.AllowLadder` 允许为软目标改写。详见[恢复设计](docs/design.md#会话摘要与上下文恢复)。
 
-先升级全部 Worker 以支持两种快照，再为 API 启用 v5。切回 v4 只影响新根 Run，只要仍有未终结的 v5 Run，Worker 仍须支持 v5。
-
 #### 模型计价 `[Pricing]`
 
-* 价格表配置在 API 的 `[Pricing]`（示例见 [conf/server/config.toml](conf/server/config.toml#L32-L43)）：`Models` 按模型名精确匹配，单价单位为 USD / 1M tokens；`CachedInputPerMillion` 省略时继承普通输入价，显式 `0` 表示免费；`Version` 留空时按排序后的价格表生成稳定摘要。
+* 价格表配置在 API 的 `[Pricing]`（示例见 [conf/server/config.toml](conf/server/config.toml#L41-L43)）：`Models` 按模型名精确匹配，单价单位为 USD / 1M tokens；`CachedInputPerMillion` 省略时继承普通输入价，显式 `0` 表示免费；`Version` 留空时按排序后的价格表生成稳定摘要。
 * API 在接受 Chat / Application Run 时冻结版本、模型、BaseURL 与单价：非空表缺目标模型时拒绝提交；空表冻结为仅 token 计量、费用记录为 `0`（不代表供应方免费，此时带 `MaxCostUSD > 0` 的 Goal 在模型或摘要调用前失败）。
 * Worker 只读冻结快照，主模型与摘要共用同一模型及价格；幂等重放、Goal 续跑与 Child Run 继承原快照，API 改价只影响新提交。无冻结标记的旧 Run 会被 Worker 拒绝。费用预算无额度预占，不承诺在途并发下的严格硬上限，详见 [模型用量与恢复](docs/design.md#模型用量与恢复)。
 
